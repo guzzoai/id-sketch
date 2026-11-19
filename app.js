@@ -8,6 +8,21 @@ let ACCENT = '#fcee93';     // selection colour on the canvas
 let INK = '255,255,255';    // rgb of the grid
 const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
 const LINE_H = 1.25;
+// Fonts for text on the drawing. '' is the system font drawings always had; the others live in vendor/fonts
+// (see style.css). All of them are variable fonts, so one file covers every weight in its range.
+const FONTS = [
+  { id: '', name: 'Standaard', css: FONT },
+  { id: 'geist', name: 'Geist', css: '"Geist", sans-serif' },
+  { id: 'inter', name: 'Inter', css: '"Inter", sans-serif' },
+  { id: 'grotesk', name: 'Space Grotesk', css: '"Space Grotesk", sans-serif' },
+  { id: 'shoulders', name: 'Big Shoulders', css: '"Big Shoulders Display", sans-serif' },
+  { id: 'mono', name: 'Geist Mono', css: '"Geist Mono", monospace' },
+  { id: 'fraunces', name: 'Fraunces', css: '"Fraunces", serif' },
+  { id: 'playfair', name: 'Playfair Display', css: '"Playfair Display", serif' },
+  { id: 'caveat', name: 'Caveat', css: '"Caveat", cursive' },
+];
+const fontCss = el => (FONTS.find(f => f.id === (el && el.fontFamily)) || FONTS[0]).css;
+const fontOf = (el, size) => `${(el && el.fontWeight) || 400} ${size}px ${fontCss(el)}`;
 const STROKES = ['#d3d3d3', '#ff8383', '#3a994c', '#56a2e8', '#b76100'];
 const BGS = ['transparent', '#5b2c2c', '#043b0c', '#154163', '#362500'];
 const SHAPES = ['rectangle', 'diamond', 'ellipse'];
@@ -165,6 +180,8 @@ const state = {
     stroke: STROKES[0], bg: 'transparent', fillStyle: 'solid', strokeWidth: 2,
     strokeStyle: 'solid', roughness: 1, edges: 'round', opacity: 100, fontSize: 20,
     headStart: 'none', headEnd: 'arrow',
+    radius: null,            // corner radius in px of rounded rectangles and diamonds; null = follow the size
+    fontFamily: '', fontWeight: 400,
     smooth: 40,              // pencil: 0 = follow the hand exactly, 100 = strongest smoothing
   },
 };
@@ -187,6 +204,15 @@ const isBoxy = el => SHAPES.includes(el.type) || el.type === 'symbol';
 const canLabel = el => el.type === 'text' || isBoxy(el);
 const hasCone = el => el.type === 'symbol' && (el.kind === 'camera' || el.kind === 'light');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const noStroke = el => el.stroke === 'transparent' && SHAPES.includes(el.type);
+// colour of a label: its own, else that of the outline (or plain ink when the outline is switched off)
+const inkOf = el => el.textColor || (el.stroke === 'transparent' ? STROKES[0] : el.stroke);
+function cornerR(el) {
+  if (el.edges !== 'round') return 0;
+  const m = Math.min(el.w, el.h);
+  if (el.radius == null) return el.type === 'rectangle' ? Math.min(32, m * 0.25) : Math.min(24, m * 0.2);
+  return Math.min(el.radius, m / 2);
+}
 
 // ---------- layers ----------
 // Every element carries the id of its layer; the element list is kept sorted by layer (bottom first),
@@ -637,15 +663,15 @@ function groupBounds(list) {
   }
   return [x1, y1, x2, y2];
 }
-function measure(text, fontSize) {
-  measureCtx.font = `${fontSize}px ${FONT}`;
+function measure(text, fontSize, el) {
+  measureCtx.font = fontOf(el, fontSize);
   const lines = String(text).split('\n');
   let w = 0;
   for (const l of lines) w = Math.max(w, measureCtx.measureText(l).width);
   return { w, h: lines.length * fontSize * LINE_H };
 }
 function fitText(el) {
-  const m = measure(el.text, el.fontSize);
+  const m = measure(el.text, el.fontSize, el);
   el.w = m.w; el.h = m.h;
 }
 function distSeg(px, py, ax, ay, bx, by) {
@@ -677,7 +703,7 @@ function hitRaw(el, x, y, thr, forceFilled) {
   const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
   const hw = Math.max((x2 - x1) / 2, 1), hh = Math.max((y2 - y1) / 2, 1);
   if (el.text) {
-    const m = measure(el.text, el.fontSize);
+    const m = measure(el.text, el.fontSize, el);
     if (Math.abs(x - cx) <= m.w / 2 + 4 && Math.abs(y - cy) <= m.h / 2 + 4) return true;
   }
   if (el.type === 'rectangle') {
@@ -746,7 +772,7 @@ function shapeRing(el, ox, oy, kinds) {
   } else {
     const rect = el.type === 'rectangle';
     const base = rect ? [[0, 0], [w, 0], [w, h], [0, h]] : [[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]];
-    const r = el.edges === 'round' ? (rect ? Math.min(32, Math.min(w, h) * 0.25) : Math.min(24, Math.min(w, h) * 0.2)) : 0;
+    const r = cornerR(el);
     const n = base.length;
     for (let i = 0; i < n; i++) {
       const p = base[i];
@@ -831,7 +857,7 @@ function ringDrawables(ring, kinds, o) {
 }
 function boolGeo(g) {
   const b = g.base;
-  const sig = g.op + '|' + g.members.map(m => [m.type, r3(m.x - b.x), r3(m.y - b.y), r3(m.w), r3(m.h), r3(m.angle || 0), m.edges].join(',')).join(';') +
+  const sig = g.op + '|' + g.members.map(m => [m.type, r3(m.x - b.x), r3(m.y - b.y), r3(m.w), r3(m.h), r3(m.angle || 0), m.edges, m.radius].join(',')).join(';') +
     '|' + [b.stroke, b.bg, b.fillStyle, b.strokeWidth, b.strokeStyle, b.roughness, b.seed].join(',');
   const cached = boolCache.get(g.id);
   if (cached && cached.sig === sig) return cached;
@@ -855,7 +881,7 @@ function boolGeo(g) {
       const o = roughOpts(b);
       const so = Object.assign({}, o);
       delete so.fill; delete so.fillStyle;
-      for (const r of geo.rings) { ringPath(geo.path, r); geo.outline.push(...ringDrawables(r, kinds, so)); }
+      for (const r of geo.rings) { ringPath(geo.path, r); if (!noStroke(b)) geo.outline.push(...ringDrawables(r, kinds, so)); }
       if (o.fill && o.fillStyle !== 'solid') {
         const d = geo.rings.map(r => 'M' + r.map(p => p[0].toFixed(2) + ' ' + p[1].toFixed(2)).join(' L') + ' Z').join(' ');
         const f = gen.path(d, Object.assign({}, o, { stroke: 'none' }));
@@ -909,7 +935,7 @@ function hitBool(g, x, y, thr) {
     if (!m.text) continue;
     const [cx, cy] = center(m);
     const [lx, ly] = m.angle ? rot(x, y, cx, cy, -m.angle) : [x, y];
-    const mm = measure(m.text, m.fontSize);
+    const mm = measure(m.text, m.fontSize, m);
     if (Math.abs(lx - cx) <= mm.w / 2 + 4 && Math.abs(ly - cy) <= mm.h / 2 + 4) return true;
   }
   const px = x - b.x, py = y - b.y;
@@ -1000,17 +1026,17 @@ function roughOpts(el) {
 }
 function drawables(el) {
   const sig = [el.type, el.w, el.h, el.stroke, el.bg, el.fillStyle, el.strokeWidth, el.strokeStyle,
-    el.roughness, el.edges, el.seed, el.headStart, el.headEnd, el.points ? el.points.join(';') : ''].join('|');
+    el.roughness, el.edges, el.radius, el.seed, el.headStart, el.headEnd, el.points ? el.points.join(';') : ''].join('|');
   const c = drawCache.get(el.id);
   if (c && c.sig === sig) return c.list;
   const o = roughOpts(el);
   let list = [];
   const { w, h } = el;
   if (el.type === 'rectangle') {
-    const r = el.edges === 'round' ? Math.min(32, Math.min(w, h) * 0.25) : 0;
+    const r = cornerR(el);
     list = [gen.path(polyPath([[0, 0], [w, 0], [w, h], [0, h]], r), o)];
   } else if (el.type === 'diamond') {
-    const r = el.edges === 'round' ? Math.min(24, Math.min(w, h) * 0.2) : 0;
+    const r = cornerR(el);
     list = [gen.path(polyPath([[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]], r), o)];
   } else if (el.type === 'ellipse') {
     list = [gen.ellipse(w / 2, h / 2, w, h, o)];
@@ -1038,6 +1064,8 @@ function drawables(el) {
       }
     }
   }
+  // outline switched off: keep only what fills the shape
+  if (noStroke(el)) for (const d of list) d.sets = d.sets.filter(x => x.type !== 'path');
   drawCache.set(el.id, { sig, list });
   return list;
 }
@@ -1172,7 +1200,7 @@ function visualBounds(list) {
   }
   // labels can stick out of their object (next to a camera, or wider than a small shape)
   for (const el of list) if (el.text && isBoxy(el)) {
-    const m = measure(el.text, el.fontSize);
+    const m = measure(el.text, el.fontSize, el);
     const [lx, ly] = labelCenter(el, m);
     const r = el.type === 'symbol' ? Math.max(m.w, m.h) / 2 : Math.hypot(m.w, m.h) / 2;
     const hw = el.type === 'symbol' ? m.w / 2 : r, hh = el.type === 'symbol' ? m.h / 2 : r;
@@ -1189,8 +1217,9 @@ function labelCenter(el, m) {
   return [cx - Math.sin(a) * d, cy + Math.cos(a) * d];
 }
 
-function drawTextLines(c, text, fontSize, color, x, y, align) {
-  c.font = `${fontSize}px ${FONT}`;
+function drawTextLines(c, text, el, color, x, y, align) {
+  const fontSize = el.fontSize;
+  c.font = fontOf(el, fontSize);
   c.fillStyle = color;
   c.textBaseline = 'middle';
   c.textAlign = align;
@@ -1206,7 +1235,7 @@ function drawEl(c, r, el, labelOnly) {
     c.translate(cx, cy); c.rotate(el.angle); c.translate(-cx, -cy);
   }
   if (el.type === 'text') {
-    if (!isEditing) drawTextLines(c, el.text, el.fontSize, tc(el.stroke), el.x, el.y, 'left');
+    if (!isEditing) drawTextLines(c, el.text, el, tc(el.stroke), el.x, el.y, 'left');
   } else if (el.type === 'draw') {
     const p = el.points;
     c.strokeStyle = c.fillStyle = tc(el.stroke);
@@ -1246,17 +1275,17 @@ function drawEl(c, r, el, labelOnly) {
       const alpha = c.globalAlpha;
       c.restore(); c.save();
       c.globalAlpha = alpha;
-      const m = measure(el.text, el.fontSize);
+      const m = measure(el.text, el.fontSize, el);
       const [lx, ly] = labelCenter(el, m);
-      drawTextLines(c, el.text, el.fontSize, tc(el.textColor || el.stroke), lx, ly - m.h / 2, 'center');
+      drawTextLines(c, el.text, el, tc(inkOf(el)), lx, ly - m.h / 2, 'center');
     }
   } else {
     if (SHAPES.includes(el.type) && (el.w < 0.5 || el.h < 0.5)) { c.restore(); return; }
     c.translate(el.x, el.y);
     if (!labelOnly) for (const d of drawables(el)) r.draw(d);
     if (el.text && !isEditing) {
-      const m = measure(el.text, el.fontSize);
-      drawTextLines(c, el.text, el.fontSize, tc(el.textColor || el.stroke), el.w / 2, el.h / 2 - m.h / 2, 'center');
+      const m = measure(el.text, el.fontSize, el);
+      drawTextLines(c, el.text, el, tc(inkOf(el)), el.w / 2, el.h / 2 - m.h / 2, 'center');
     }
   }
   c.restore();
@@ -1549,6 +1578,10 @@ function makeEl(type, x, y) {
     stroke: s.stroke, bg: s.bg, fillStyle: s.fillStyle, strokeWidth: s.strokeWidth,
     strokeStyle: s.strokeStyle, roughness: s.roughness, edges: s.edges, opacity: s.opacity, fontSize: s.fontSize,
   };
+  if (s.stroke === 'transparent' && !SHAPES.includes(type)) el.stroke = STROKES[0];   // only shapes can do without a line
+  if (s.radius != null) el.radius = s.radius;
+  if (s.fontFamily) el.fontFamily = s.fontFamily;
+  if (s.fontWeight && s.fontWeight !== 400) el.fontWeight = s.fontWeight;
   if (hasPoints({ type })) el.points = [[0, 0]];
   if (type === 'arrow') { el.headStart = s.headStart || 'none'; el.headEnd = s.headEnd || 'arrow'; }
   return el;
@@ -1611,7 +1644,7 @@ function layoutEditor() {
   if (!editing) return;
   const { el } = editing;
   const z = view().zoom;
-  const m = measure(editor.value || ' ', el.fontSize);
+  const m = measure(editor.value || ' ', el.fontSize, el);
   const w = m.w + el.fontSize;
   let wx, wy;
   if (el.type === 'text') { wx = el.x; wy = el.y; editor.style.textAlign = 'left'; }
@@ -1625,9 +1658,11 @@ function layoutEditor() {
   editor.style.width = w * z + 'px';
   editor.style.height = m.h * z + 'px';
   editor.style.fontSize = el.fontSize * z + 'px';
+  editor.style.fontFamily = fontCss(el);
+  editor.style.fontWeight = el.fontWeight || 400;
   editor.style.transformOrigin = el.type === 'text' ? `${m.w * z / 2}px ${m.h * z / 2}px` : 'center';
   editor.style.transform = el.angle && el.type !== 'symbol' ? `rotate(${el.angle}rad)` : 'none';
-  const textColor = tc(el.type === 'text' ? el.stroke : el.textColor || el.stroke);
+  const textColor = tc(el.type === 'text' ? el.stroke : inkOf(el));
   editor.style.color = textColor;
   editor.style.caretColor = textColor;
 }
@@ -1800,19 +1835,32 @@ canvas.addEventListener('pointermove', e => {
     }
   } else if (d.type === 'draw') {
     // Smoothing: the pencil is pulled along on a string behind the pointer, so small trembles of the hand
-    // never reach the line. The string gets longer with the smoothing setting.
-    const el = d.el;
+    // never reach the line. The string gets longer with the smoothing setting, and with the speed of the hand:
+    // a fast sweep gets the full length, slow detail work (a small circle, a letter) only a short one,
+    // otherwise the pencil would sit still inside the slack of the string.
+    const el = d.el, zoom = view().zoom;
     const last = el.points[el.points.length - 1];
     const tip = d.tip || (d.tip = [0, 0]);
     const cx = p.x - el.x, cy = p.y - el.y;
-    const string = (state.style.smooth || 0) * 0.4 / view().zoom;
+    const moved = d.cursor ? Math.hypot(cx - d.cursor[0], cy - d.cursor[1]) : 0;
+    const dt = d.time ? clamp(e.timeStamp - d.time, 1, 100) : 16;
+    d.time = e.timeStamp;
+    const speed = moved * zoom / dt;                                   // screen px per ms
+    d.speed = d.speed === undefined ? speed : d.speed + (speed - d.speed) * (1 - Math.exp(-dt / 90));
+    const pace = clamp(d.speed / BRUSH_FULL_SPEED, BRUSH_MIN, 1);       // 1 = fast sweep, small = detail work
+    const string = (state.style.smooth || 0) * 0.4 / zoom * pace;
     const dist = Math.hypot(cx - tip[0], cy - tip[1]);
     if (dist > string) {
       const k = dist ? (dist - string) / dist : 0;
       tip[0] += (cx - tip[0]) * k; tip[1] += (cy - tip[1]) * k;
     }
+    if (string > 0 && moved > 0) {
+      // while working slowly the pencil also drifts towards the pointer inside the slack, so it never gets stuck
+      const k = (1 - Math.exp(-moved / (string * 1.5))) * (1 - pace);
+      tip[0] += (cx - tip[0]) * k; tip[1] += (cy - tip[1]) * k;
+    }
     d.cursor = [cx, cy];
-    if (Math.hypot(tip[0] - last[0], tip[1] - last[1]) * view().zoom >= 1.5) el.points.push([tip[0], tip[1]]);
+    if (Math.hypot(tip[0] - last[0], tip[1] - last[1]) * zoom >= 1.5) el.points.push([tip[0], tip[1]]);
   } else if (d.type === 'endpoint') {
     const el = d.el;
     const sp = snapPoint(p, e, d.targets);
@@ -1913,11 +1961,15 @@ function endPointer(e) {
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 
+// the string reaches its full length at this speed of the pointer (screen px per ms) ...
+const BRUSH_FULL_SPEED = 0.6;
+// ... and never gets shorter than this part of it
+const BRUSH_MIN = 0.12;
 // a smoothed pencil line ends where the pencil is, not at the pointer; iron out what jitter is left
 function finishStroke(d) {
   const amount = state.style.smooth || 0, pts = d.el.points;
   if (!amount) return;
-  for (let n = Math.round(amount / 6); n > 0 && pts.length > 2; n--) {
+  for (let n = Math.round(amount / 12); n > 0 && pts.length > 2; n--) {
     let prev = pts[0];
     for (let i = 1; i < pts.length - 1; i++) {
       const cur = pts[i], next = pts[i + 1];
@@ -2237,10 +2289,11 @@ function setProp(key, val, final = true) {
   const targets = editing ? [editing.el] : selectedEls();
   for (const el of targets) {
     if (key === 'textColor' && !isBoxy(el)) continue;
+    if (key === 'stroke' && val === 'transparent' && !SHAPES.includes(el.type)) continue;
     if (coneKey && !hasCone(el)) continue;
     if ((key === 'headStart' || key === 'headEnd') && el.type !== 'arrow') continue;
     el[key] = val;
-    if (key === 'fontSize' && el.type === 'text') fitText(el);
+    if (['fontSize', 'fontFamily', 'fontWeight'].includes(key) && el.type === 'text') fitText(el);
   }
   if (editing) layoutEditor();
   if (final) { if (targets.length && !editing) commit(); else save(); renderPanel(); }
@@ -2278,13 +2331,16 @@ function renderPanel() {
   const labelEl = sel.find(e => isBoxy(e) && (e.text || editing));
   const coneEl = sel.find(hasCone);
   const cur = k => {
-    if (k === 'textColor') return labelEl.textColor || labelEl.stroke;
+    if (k === 'textColor') return inkOf(labelEl);
     if (k === 'fov' || k === 'range') return coneEl[k];
     if (k === 'headStart' || k === 'headEnd') {
       const a = sel.find(e => e.type === 'arrow');
       return a ? headOf(a, k === 'headEnd') : state.style[k] || (k === 'headEnd' ? 'arrow' : 'none');
     }
-    return sel.length ? sel[0][k] : state.style[k];
+    const v = sel.length ? sel[0][k] : state.style[k];
+    if (k === 'fontFamily') return v || '';
+    if (k === 'fontWeight') return v || 400;
+    return v;
   };
   const hasShape = any([...SHAPES, 'symbol']), hasLinear = any(LINEAR), hasDraw = types.has('draw');
   const hasText = types.has('text') || sel.some(e => isBoxy(e) && e.text) || (editing && true);
@@ -2294,28 +2350,33 @@ function renderPanel() {
   const opts = (k, list) => list.map(o =>
     `<button data-i="${reg({ k, v: o.v })}" class="${cur(k) === o.v ? 'active' : ''}" title="${o.t}">${o.icon || o.label}</button>`).join('');
   const swatch = (k, c) =>
-    `<button data-i="${reg({ k, v: c })}" class="swatch ${c === 'transparent' ? 'none' : ''} ${cur(k) === c ? 'active' : ''}" style="${c === 'transparent' ? '' : 'background:' + tc(c)}" title="${c === 'transparent' ? 'Transparant' : tc(c)}"></button>`;
+    `<button data-i="${reg({ k, v: c })}" class="swatch ${c === 'transparent' ? 'none' : ''} ${cur(k) === c ? 'active' : ''}" style="${c === 'transparent' ? '' : 'background:' + tc(c)}" title="${c === 'transparent' ? (k === 'stroke' ? 'Geen lijn (alleen vulling)' : 'Transparant') : tc(c)}"></button>`;
   // One row of swatches per palette, each with its own button to step to the next palette (the wheel works too).
   // Below them: no fill, an own colour, and one row less or more.
   const mini = (fn, icon, t, off) => `<button class="mini" data-i="${reg({ act: fn })}" title="${t}" ${off ? 'disabled' : ''}>${ICON[icon]}</button>`;
   const pals = paletteRows(), full = pals.length >= paletteIds().length;
-  const swatches = (title, k, fill) => `<h3>${title}</h3>` + pals.map((p, i) =>
+  const swatches = (title, k, fill, none = fill) => `<h3>${title}</h3>` + pals.map((p, i) =>
     `<div class="row pal" data-palrow="${i}">` + (p ? p.colors : fill ? BGS.slice(1) : STROKES).map(c => swatch(k, c)).join('') +
     mini(() => cycleRow(i, 1), 'next', `${esc(p ? p.name : 'Thema')}: wissel naar het volgende palet`, full) + `</div>`).join('') +
-    `<div class="row pal">` + (fill ? swatch(k, 'transparent') : '') +
+    `<div class="row pal">` + (none ? swatch(k, 'transparent') : '') +
     `<input type="color" data-color="${k}" value="${/^#[0-9a-f]{6}$/i.test(cur(k)) ? tc(cur(k)) : BG}" title="Eigen kleur">` +
     (pals.length > 1 ? mini(() => setPalettes(state.palettes.slice(0, -1)), 'minus', 'Laatste paletrij weghalen') : '') +
     mini(addRow, 'plus', 'Rij toevoegen met het volgende palet', full) + `</div>`;
 
   const onlyImages = sel.length > 0 && sel.every(e => e.type === 'image');
-  let html = onlyImages ? '' : swatches('Lijn', 'stroke');
+  let html = onlyImages ? '' : swatches('Lijn', 'stroke', false, any(SHAPES));
   if (hasShape) {
     html += swatches('Achtergrond', 'bg', true);
     if (cur('bg') !== 'transparent') html += row('Invulling', opts('fillStyle', [
       { v: 'hachure', icon: ICON.hachure, t: 'Arcering' }, { v: 'cross-hatch', icon: ICON.cross, t: 'Kruisarcering' }, { v: 'solid', icon: ICON.solid, t: 'Effen' }]));
   }
-  if (hasShape || hasLinear || hasDraw) html += row('Lijnbreedte', opts('strokeWidth', [
-    { v: 1, icon: ICON.w1, t: 'Dun' }, { v: 2, icon: ICON.w2, t: 'Vet' }, { v: 4, icon: ICON.w4, t: 'Extra vet' }]));
+  // a slider with a live value in its heading
+  const slider = (title, k, min, max, step, v, lo, hi, shown = v) =>
+    `<h3>${title} <span class="val">${shown}</span></h3><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-range="${k}">` +
+    (lo ? `<div class="scale"><span>${lo}</span><span>${hi}</span></div>` : '');
+  if (hasShape || hasLinear || hasDraw) html += `<h3>Lijnbreedte <span class="val">${cur('strokeWidth')}</span></h3><div class="row">` + opts('strokeWidth', [
+    { v: 1, icon: ICON.w1, t: 'Dun' }, { v: 2, icon: ICON.w2, t: 'Vet' }, { v: 4, icon: ICON.w4, t: 'Extra vet' }]) +
+    `</div><input type="range" min="0.5" max="16" step="0.5" value="${Math.min(16, cur('strokeWidth'))}" data-range="strokeWidth" title="Eigen lijnbreedte">`;
   if (hasShape || hasLinear) {
     html += row('Lijnstijl', opts('strokeStyle', [
       { v: 'solid', icon: ICON.sSolid, t: 'Doorgetrokken' }, { v: 'dashed', icon: ICON.sDashed, t: 'Gestreept' }, { v: 'dotted', icon: ICON.sDotted, t: 'Gestippeld' }]));
@@ -2327,10 +2388,23 @@ function renderPanel() {
     html += row('Pijlpunt begin', opts('headStart', heads(true)));
     html += row('Pijlpunt einde', opts('headEnd', heads(false)));
   }
-  if (any(['rectangle', 'diamond'])) html += row('Randen', opts('edges', [
-    { v: 'sharp', icon: ICON.sharp, t: 'Scherp' }, { v: 'round', icon: ICON.round, t: 'Rond' }]));
-  if (hasText) html += row('Lettergrootte', opts('fontSize', [
-    { v: 16, label: 'S', t: 'Klein' }, { v: 20, label: 'M', t: 'Normaal' }, { v: 28, label: 'L', t: 'Groot' }, { v: 36, label: 'XL', t: 'Extra groot' }]));
+  if (any(['rectangle', 'diamond'])) {
+    html += row('Randen', opts('edges', [
+      { v: 'sharp', icon: ICON.sharp, t: 'Scherp' }, { v: 'round', icon: ICON.round, t: 'Rond' }]));
+    if (cur('edges') === 'round') {
+      const rEl = sel.find(e => e.type === 'rectangle' || e.type === 'diamond');
+      const own = rEl ? rEl.radius : state.style.radius;
+      const v = rEl ? Math.round(cornerR(rEl)) : own == null ? 32 : own;
+      html += slider('Afronding', 'radius', 0, 150, 1, Math.min(150, v), 'hoekig', 'rond', own == null ? 'auto' : v);
+    }
+  }
+  if (hasText) {
+    html += `<h3>Lettertype <span class="val">${esc(FONTS.find(f => f.id === cur('fontFamily')).name)}</span></h3><div class="row fonts">` + FONTS.map(f =>
+      `<button data-i="${reg({ k: 'fontFamily', v: f.id })}" class="${cur('fontFamily') === f.id ? 'active' : ''}" style='font-family:${f.css}' title="${f.name}">Aa</button>`).join('') + `</div>`;
+    html += slider('Letterdikte', 'fontWeight', 100, 900, 100, cur('fontWeight'), 'fijn', 'heel vet');
+    html += row('Lettergrootte', opts('fontSize', [
+      { v: 16, label: 'S', t: 'Klein' }, { v: 20, label: 'M', t: 'Normaal' }, { v: 28, label: 'L', t: 'Groot' }, { v: 36, label: 'XL', t: 'Extra groot' }]));
+  }
   if (labelEl) html += swatches('Tekstkleur', 'textColor');
   if (coneEl && !editing) {
     const what = coneEl.kind === 'camera' ? 'Kijkhoek' : 'Lichtbundel';
@@ -2394,8 +2468,14 @@ $('panel').addEventListener('wheel', e => {
 }, { passive: false });
 $('panel').addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.range) setProp(t.dataset.range, +t.value, false);
-  else if (t.dataset.color) setProp(t.dataset.color, t.value, false);
+  if (t.dataset.range) {
+    setProp(t.dataset.range, +t.value, false);
+    // keep the value in the heading in step while dragging
+    let h = t.previousElementSibling;
+    if (h && h.tagName !== 'H3') h = h.previousElementSibling;
+    const val = h && h.querySelector('.val');
+    if (val) val.textContent = t.dataset.range === 'fov' ? t.value + '°' : t.dataset.range === 'smooth' && !+t.value ? 'uit' : t.value;
+  } else if (t.dataset.color) setProp(t.dataset.color, t.value, false);
 });
 $('panel').addEventListener('change', e => {
   const t = e.target;
@@ -2880,7 +2960,7 @@ canvas.addEventListener('drop', e => {
 // mcp/server.js runs next to Claude and opens a small bridge on this computer. When the link is switched
 // on, this tab listens there for drawing commands and sends the results back.
 const BRIDGE_URL = 'http://127.0.0.1:47821';
-const BRIDGE_STYLE = ['stroke', 'bg', 'fillStyle', 'strokeWidth', 'strokeStyle', 'roughness', 'edges', 'opacity', 'fontSize', 'textColor'];
+const BRIDGE_STYLE = ['stroke', 'bg', 'fillStyle', 'strokeWidth', 'strokeStyle', 'roughness', 'edges', 'radius', 'opacity', 'fontSize', 'fontFamily', 'fontWeight', 'textColor'];
 let bridgeES = null, bridgeTimer = 0, bridgeUp = false;
 const num = (v, name) => { if (typeof v !== 'number' || !isFinite(v)) throw new Error(`${name} moet een getal zijn`); return v; };
 const deg = el => Math.round(((el.angle || 0) * 180) / Math.PI);
@@ -3226,6 +3306,14 @@ function resize() {
 window.addEventListener('resize', resize);
 renderToolbar();
 load();
+if (document.fonts) {
+  // text is measured with the real font; when a font file arrives later, fit the text boxes again
+  Promise.all(FONTS.filter(f => f.id).map(f => document.fonts.load(`400 20px ${f.css}`).catch(() => {}))).then(() => {
+    for (const c of state.canvases) for (const el of c.elements) if (el.type === 'text' && el.fontFamily) fitText(el);
+    if (editing) layoutEditor();
+    renderPanel(); render();
+  });
+}
 bootImages();
 renderBridge();
 bridgeConnect();

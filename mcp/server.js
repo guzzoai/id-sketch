@@ -137,15 +137,18 @@ async function callApp(tool, args) {
 
 // ---------- tools ----------
 const STYLE = {
-  stroke: { type: 'string', description: 'Outline colour, hex like #d3d3d3. App palette: #d3d3d3 light grey, #ff8383 red, #3a994c green, #56a2e8 blue, #b76100 orange.' },
+  stroke: { type: 'string', description: 'Outline colour, hex like #d3d3d3, or "transparent" for a rectangle / ellipse / diamond with a fill and no outline. App palette: #d3d3d3 light grey, #ff8383 red, #3a994c green, #56a2e8 blue, #b76100 orange.' },
   bg: { type: 'string', description: 'Fill colour (hex) or "transparent". Dark fills that suit the dark canvas: #5b2c2c, #043b0c, #154163, #362500.' },
   fillStyle: { type: 'string', enum: ['solid', 'hachure', 'cross-hatch'] },
-  strokeWidth: { type: 'number', description: '1, 2 or 4' },
+  strokeWidth: { type: 'number', description: 'Line width, 0.5-16. Usual values: 1 thin, 2 normal, 4 bold.' },
   strokeStyle: { type: 'string', enum: ['solid', 'dashed', 'dotted'] },
   roughness: { type: 'number', description: '0 = clean straight lines, 1 = hand-drawn, 2 = very sketchy. Use 0 for floor plans and diagrams.' },
   edges: { type: 'string', enum: ['sharp', 'round'], description: 'Corners of rectangles and diamonds.' },
+  radius: { type: 'number', description: 'Corner radius in px when edges is "round" (omit to let it follow the size).' },
   opacity: { type: 'number', description: '0-100' },
   fontSize: { type: 'number', description: 'Label / text size in px (default 20).' },
+  fontFamily: { type: 'string', enum: ['', 'geist', 'inter', 'grotesk', 'shoulders', 'mono', 'fraunces', 'playfair', 'caveat'], description: 'Font of the label / text. "" = default system sans. Clean: geist, inter, grotesk (Space Grotesk), shoulders (Big Shoulders, condensed), mono. Stylish: fraunces and playfair (serifs), caveat (handwriting).' },
+  fontWeight: { type: 'number', description: 'Weight of the label / text, 100 (hairline) to 900 (black), default 400.' },
   textColor: { type: 'string', description: 'Colour of the label inside a shape (defaults to the outline colour).' },
 };
 const GEOMETRY = {

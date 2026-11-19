@@ -2,6 +2,13 @@
    --field (inset) < --bg (page) < --panel (raised) < --panel-2 (hover, active, popovers). */
 @font-face { font-family: "Geist"; src: url("vendor/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("vendor/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+/* fonts for text on the drawing (FONTS in app.js) */
+@font-face { font-family: "Inter"; src: url("vendor/fonts/Inter-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Space Grotesk"; src: url("vendor/fonts/SpaceGrotesk-Variable.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: "Big Shoulders Display"; src: url("vendor/fonts/BigShoulders-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Fraunces"; src: url("vendor/fonts/Fraunces-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Playfair Display"; src: url("vendor/fonts/PlayfairDisplay-Variable.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: "Caveat"; src: url("vendor/fonts/Caveat-Variable.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 
 :root {
   --bg: #0a0a0a;
@@ -86,6 +93,8 @@ kbd, .key, .val, .count, #zoomReset, input[type=number] { font-family: var(--mon
 #panel h3 .val { color: var(--text); margin-left: 4px; letter-spacing: 0; }
 #panel .row { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 #panel .row button { width: 32px; height: 32px; display: grid; place-items: center; }
+#panel .row + input[type=range] { margin-top: 8px; }
+#panel .row.fonts button { font-size: 15px; line-height: 1; }
 #panel .row.pal + .row.pal { margin-top: 4px; }
 #panel .row.pal input[type=color] { margin-left: 0; }
 #panel .row .mini { width: 24px; height: 24px; background: transparent; }

@@ -1,3 +1,13 @@
+Fonts in this folder, all under the SIL Open Font License 1.1 (text below):
+  Geist, Geist Mono    Copyright (c) 2023 Vercel, in collaboration with basement.studio
+  Inter                Copyright (c) 2016 The Inter Project Authors (github.com/rsms/inter)
+  Space Grotesk        Copyright 2020 The Space Grotesk Project Authors (github.com/floriankarsten/space-grotesk)
+  Big Shoulders        Copyright 2019 The Big Shoulders Project Authors (github.com/xotypeco/big_shoulders)
+  Fraunces             Copyright 2018 The Fraunces Project Authors (github.com/undercasetype/Fraunces)
+  Playfair Display     Copyright 2017 The Playfair Project Authors (github.com/clauseggers/Playfair)
+  Caveat               Copyright 2014 The Caveat Project Authors (github.com/googlefonts/caveat)
+The files other than Geist are the latin subsets from Fontsource (fontsource.org).
+
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
