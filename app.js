@@ -349,11 +349,19 @@ async function bootImages() {
 const blobToDataUrl = blob => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
 
 let toastTimer = 0;
-function toast(msg) {
+// `action` adds a button to the message: { label, run }
+function toast(msg, action) {
   const t = $('toast');
-  t.textContent = msg; t.hidden = false;
+  t.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    b.onclick = () => { t.hidden = true; action.run(); };
+    t.appendChild(b);
+  }
+  t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 7000 : 3200);
 }
 
 // ---------- persistence ----------
@@ -425,6 +433,7 @@ function setTheme(id) {
   applyTheme(id);
   state.theme = theme.id;
   save(); renderThemes(); renderLibrary(); renderPanel(); render();
+  warnLost();
 }
 function renderThemes() {
   $('themeName').textContent = theme.name;
@@ -528,7 +537,74 @@ const gridInk = () => doc && doc.bg ? (isDark(doc.bg) ? '255,255,255' : '0,0,0')
 function setCanvasBg(v, keepPop) {
   if (v) doc.bg = v; else delete doc.bg;
   save(); render();
-  if (keepPop) $('bgBtn').firstChild.style.background = canvasBg(); else renderBg();
+  if (keepPop) $('bgBtn').firstChild.style.background = canvasBg(); else { renderBg(); warnLost(); }
+}
+
+// ---------- objects that vanish against the canvas ----------
+// An object whose colours are (almost) the colour of the canvas cannot be seen. The drawing itself is left alone;
+// on screen such an object gets a thin dashed outline so it can still be found. The export does not show it.
+const rgbOf = c => (/^#[0-9a-f]{6}$/i.test(c) ? hex2rgb(c) : null);
+function fades(color, bg) {
+  const a = rgbOf(tc(color)), b = rgbOf(bg);
+  return !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 26;
+}
+// `style` is the element that supplies the colours: the element itself, or the base of its combination
+function isLost(el, style = el) {
+  if (el.type === 'image') return false;
+  if (!el.opacity) return true;
+  const inks = [];
+  if (!noStroke(style)) inks.push(style.stroke);
+  if (isBoxy(el)) {
+    if (style.bg !== 'transparent') inks.push(style.bg);
+    if (el.text) inks.push(inkOf(el));
+  }
+  const bg = canvasBg();
+  return inks.every(c => fades(c, bg));
+}
+function lostEls(list = visEls()) {
+  const idx = boolIndex(list);
+  return list.filter(el => { const g = boolOf(idx, el); return isLost(el, g ? g.base : el); });
+}
+function paintLost(list) {
+  const lost = lostEls(list);
+  if (!lost.length) return;
+  const z = view().zoom;
+  ctx.save();
+  ctx.strokeStyle = `rgba(${isDark(canvasBg()) ? '255,255,255' : '0,0,0'},0.5)`;
+  ctx.lineWidth = 1 / z; ctx.setLineDash([4 / z, 4 / z]); ctx.globalAlpha = 1;
+  for (const el of lost) {
+    if (editing && editing.el.id === el.id) continue;
+    ctx.save();
+    if (el.angle) { const [cx, cy] = center(el); ctx.translate(cx, cy); ctx.rotate(el.angle); ctx.translate(-cx, -cy); }
+    ctx.translate(el.x, el.y);
+    const { w, h } = el;
+    ctx.beginPath();
+    if (hasPoints(el)) {
+      const p = isCurved(el) ? curvePoly(el.points) : el.points;
+      if (p.length === 1) ctx.arc(p[0][0], p[0][1], 3 / z, 0, Math.PI * 2);
+      else p.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
+      ctx.stroke();
+    } else if (el.type === 'ellipse') { ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.stroke(); }
+    else if (el.type === 'rectangle') ctx.stroke(pathOf(polyPath([[0, 0], [w, 0], [w, h], [0, h]], cornerR(el))));
+    else if (el.type === 'diamond') ctx.stroke(pathOf(polyPath([[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]], cornerR(el))));
+    else ctx.strokeRect(0, 0, w, h);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+// after the canvas changes colour: say so when objects have dropped out of sight
+function warnLost() {
+  const n = lostEls().length;
+  if (!n) return;
+  toast((n === 1 ? '1 object valt weg' : `${n} objecten vallen weg`) + ' tegen deze canvaskleur. Een stippellijn toont waar.',
+    { label: 'Selecteer', run: selectLost });
+}
+function selectLost() {
+  const live = new Set(liveEls());
+  if (state.tool !== 'selection') setTool('selection');
+  state.selected = new Set(lostEls().filter(e => live.has(e)).map(e => e.id));
+  expandGroups();
+  renderPanel(); render();
 }
 function renderBg() {
   if (!doc) return;
@@ -914,7 +990,13 @@ function drawBool(c, r, g, ghost) {
       if (geo.fill) r.draw(geo.fill);
       else { c.fillStyle = tc(b.bg); c.fill(geo.path, 'evenodd'); }
     }
-    for (const d of geo.outline) r.draw(d);
+    if (b.roughness === 0 && !noStroke(b)) {
+      const o = roughOpts(b);
+      c.strokeStyle = o.stroke; c.lineWidth = o.strokeWidth; c.lineJoin = 'miter'; c.lineCap = 'butt';
+      c.setLineDash(o.strokeLineDash || []);
+      c.stroke(geo.path);
+      c.setLineDash([]);
+    } else for (const d of geo.outline) drawD(c, r, d);
   }
   c.restore();
   for (const m of g.members) if (m.text) drawEl(c, r, m, true);
@@ -1009,6 +1091,32 @@ function polyPath(pts, r) {
   }
   return d + ' Z';
 }
+// rough.js draws every side of a shape as a loose stroke, so the sides only touch in a corner and leave a notch.
+// Sketchy lines get round ends, which close that notch the way a pen would. Straight ("architect") shapes carry
+// their exact outline in `clean` and are stroked as one path, so corners and arrow tips come out as real corners.
+const pathOf = d => new Path2D(d);
+const linePath = pts => 'M' + pts.map(q => q[0] + ' ' + q[1]).join(' L');
+function ellipsePath(cx, cy, w, h) {
+  const q = new Path2D();
+  q.ellipse(cx, cy, w / 2, h / 2, 0, 0, Math.PI * 2);
+  return q;
+}
+function drawD(c, r, d) {
+  const o = d.options;
+  const fills = d.sets.filter(x => x.type !== 'path'), lines = d.sets.filter(x => x.type === 'path');
+  if (fills.length) r.draw({ shape: d.shape, options: o, sets: fills });
+  if (!lines.length) return;
+  c.save();
+  if (d.clean) {
+    c.strokeStyle = o.stroke; c.lineWidth = o.strokeWidth; c.lineJoin = 'miter'; c.lineCap = 'butt';
+    c.setLineDash(o.strokeLineDash || []);
+    c.stroke(d.clean);
+  } else {
+    c.lineJoin = 'round'; c.lineCap = o.strokeLineDash ? 'butt' : 'round';
+    r.draw({ shape: d.shape, options: o, sets: lines });
+  }
+  c.restore();
+}
 function roughOpts(el) {
   const o = {
     seed: el.seed, roughness: el.roughness, stroke: tc(el.stroke),
@@ -1032,23 +1140,27 @@ function drawables(el) {
   const o = roughOpts(el);
   let list = [];
   const { w, h } = el;
+  const exact = el.roughness === 0;
+  // add a drawable; `clean` is its exact outline (a path string or a Path2D) for straight shapes
+  const add = (d, clean) => { if (exact && clean) d.clean = typeof clean === 'string' ? pathOf(clean) : clean; list.push(d); };
   if (el.type === 'rectangle') {
-    const r = cornerR(el);
-    list = [gen.path(polyPath([[0, 0], [w, 0], [w, h], [0, h]], r), o)];
+    const d = polyPath([[0, 0], [w, 0], [w, h], [0, h]], cornerR(el));
+    add(gen.path(d, o), d);
   } else if (el.type === 'diamond') {
-    const r = cornerR(el);
-    list = [gen.path(polyPath([[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]], r), o)];
+    const d = polyPath([[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]], cornerR(el));
+    add(gen.path(d, o), d);
   } else if (el.type === 'ellipse') {
-    list = [gen.ellipse(w / 2, h / 2, w, h, o)];
+    add(gen.ellipse(w / 2, h / 2, w, h, o), exact && ellipsePath(w / 2, h / 2, w, h));
   } else if (LINEAR.includes(el.type)) {
     const [a, b] = [el.points[0], el.points[el.points.length - 1]];
     let ca = b, cb = a;                                  // where each end "comes from": sets the direction of its head
     if (isCurved(el)) {
       const c = curveCtrl(el.points);
-      list = [gen.path(`M${a[0]} ${a[1]} Q${c[0]} ${c[1]} ${b[0]} ${b[1]}`, o)];
+      const d = `M${a[0]} ${a[1]} Q${c[0]} ${c[1]} ${b[0]} ${b[1]}`;
+      add(gen.path(d, o), d);
       if (Math.hypot(c[0] - a[0], c[1] - a[1]) > 1) ca = c;
       if (Math.hypot(c[0] - b[0], c[1] - b[1]) > 1) cb = c;
-    } else list = [gen.line(a[0], a[1], b[0], b[1], o)];
+    } else add(gen.line(a[0], a[1], b[0], b[1], o), linePath([a, b]));
     if (el.type === 'arrow') {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const size = Math.min(14 + el.strokeWidth * 4, len / 2);
@@ -1057,10 +1169,21 @@ function drawables(el) {
       for (const [tip, from, kind] of [[a, ca, headOf(el, false)], [b, cb, headOf(el, true)]]) {
         const back = Math.atan2(from[1] - tip[1], from[0] - tip[0]);
         const at = (t, r) => [tip[0] + Math.cos(t) * r, tip[1] + Math.sin(t) * r];
-        if (kind === 'arrow') for (const sgn of [-1, 1]) list.push(gen.line(tip[0], tip[1], ...at(back + sgn * 0.44, size), ho));
-        else if (kind === 'triangle') list.push(gen.polygon([tip, at(back + 0.4, size), at(back - 0.4, size)], full));
-        else if (kind === 'dot') list.push(gen.circle(tip[0], tip[1], Math.min(size * 0.6, 6 + el.strokeWidth * 3), full));
-        else if (kind === 'bar') list.push(gen.line(...at(back + Math.PI / 2, size * 0.5), ...at(back - Math.PI / 2, size * 0.5), ho));
+        if (kind === 'arrow') {
+          // straight: both wings as one stroke, so the tip is a point; sketchy: two loose strokes
+          const wings = [at(back - 0.44, size), tip, at(back + 0.44, size)];
+          if (exact) add(gen.linearPath(wings, ho), linePath(wings));
+          else for (const q of [wings[0], wings[2]]) add(gen.line(tip[0], tip[1], q[0], q[1], ho));
+        } else if (kind === 'triangle') {
+          const tri = [tip, at(back + 0.4, size), at(back - 0.4, size)];
+          add(gen.polygon(tri, full), linePath(tri) + ' Z');
+        } else if (kind === 'dot') {
+          const dia = Math.min(size * 0.6, 6 + el.strokeWidth * 3);
+          add(gen.circle(tip[0], tip[1], dia, full), exact && ellipsePath(tip[0], tip[1], dia, dia));
+        } else if (kind === 'bar') {
+          const ends = [at(back + Math.PI / 2, size * 0.5), at(back - Math.PI / 2, size * 0.5)];
+          add(gen.line(...ends[0], ...ends[1], ho), linePath(ends));
+        }
       }
     }
   }
@@ -1081,10 +1204,12 @@ function symbolDrawables(el) {
   delete line.fill; delete line.fillStyle;
   const { w, h } = el;
   const list = [];
-  const R = (x, y, ww, hh, r, opt = o) => list.push(gen.path(polyPath([[x, y], [x + ww, y], [x + ww, y + hh], [x, y + hh]], r), opt));
-  const E = (cx, cy, ww, hh, opt = o) => list.push(gen.ellipse(cx, cy, ww, hh, opt));
-  const L = (x1, y1, x2, y2) => list.push(gen.line(x1, y1, x2, y2, line));
-  const P = (pts, opt = o) => list.push(gen.polygon(pts, opt));
+  const exact = el.roughness === 0;
+  const add = (d, clean) => { if (exact) d.clean = typeof clean === 'string' ? pathOf(clean) : clean(); list.push(d); };
+  const R = (x, y, ww, hh, r, opt = o) => { const d = polyPath([[x, y], [x + ww, y], [x + ww, y + hh], [x, y + hh]], r); add(gen.path(d, opt), d); };
+  const E = (cx, cy, ww, hh, opt = o) => add(gen.ellipse(cx, cy, ww, hh, opt), () => ellipsePath(cx, cy, ww, hh));
+  const L = (x1, y1, x2, y2) => add(gen.line(x1, y1, x2, y2, line), linePath([[x1, y1], [x2, y2]]));
+  const P = (pts, opt = o) => add(gen.polygon(pts, opt), linePath(pts) + ' Z');
   switch (el.kind) {
     case 'camera':
       P([[w * 0.3, h * 0.32], [w * 0.16, 0], [w * 0.84, 0], [w * 0.7, h * 0.32]]);
@@ -1269,7 +1394,7 @@ function drawEl(c, r, el, labelOnly) {
     c.translate(el.x, el.y);
     if (hasCone(el)) drawCone(c, el);
     if (el.flip) { c.translate(el.w, 0); c.scale(-1, 1); }
-    for (const d of symbolDrawables(el)) r.draw(d);
+    for (const d of symbolDrawables(el)) drawD(c, r, d);
     if (el.text && !isEditing) {
       // labels of symbols stay horizontal, whatever way the symbol is turned
       const alpha = c.globalAlpha;
@@ -1282,7 +1407,7 @@ function drawEl(c, r, el, labelOnly) {
   } else {
     if (SHAPES.includes(el.type) && (el.w < 0.5 || el.h < 0.5)) { c.restore(); return; }
     c.translate(el.x, el.y);
-    if (!labelOnly) for (const d of drawables(el)) r.draw(d);
+    if (!labelOnly) for (const d of drawables(el)) drawD(c, r, d);
     if (el.text && !isEditing) {
       const m = measure(el.text, el.fontSize, el);
       drawTextLines(c, el.text, el, tc(inkOf(el)), el.w / 2, el.h / 2 - m.h / 2, 'center');
@@ -1306,6 +1431,7 @@ function paint() {
   paintGrid(dpr);
   ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * zoom * scrollX, dpr * zoom * scrollY);
   drawList(ctx, rc, visEls(), true);
+  paintLost(visEls());
   if (drag && drag.type === 'draw' && drag.cursor && state.style.smooth) {
     // the string between the pencil and the pointer
     const el = drag.el;
@@ -1891,7 +2017,7 @@ canvas.addEventListener('pointermove', e => {
     el.points = straight ? [a, b] : [a, m, b];
     d.moved = true;
   } else if (d.type === 'resize') {
-    applyResize(d, d.frame.angle ? p : snapPoint(p, e, d.targets), e.shiftKey);
+    applyResize(d, d.frame.angle ? snapTurned(d, p, e) : snapPoint(p, e, d.targets), e.shiftKey);
     d.moved = true;
   } else if (d.type === 'rotate') {
     let delta = Math.atan2(p.y - d.cy, p.x - d.cx) - d.start;
@@ -1998,6 +2124,31 @@ function eraseAt(p) {
   for (const el of live) if (el.type !== 'image' && !erasing.has(el.id) && hit(el, p.x, p.y, thr, idx)) erasing.add(el.id);
   render();
 }
+// Snapping while resizing a turned shape. Turned by a quarter its sides still run along the grid, so the pointer
+// snaps as usual. At any other angle a corner snaps to the grid, and a side moves in steps of the grid size.
+function snapTurned(d, p, e) {
+  const f = d.frame;
+  const quarter = Math.abs(Math.sin(2 * f.angle)) < 1e-3;
+  if (quarter) return snapPoint(p, e, d.targets);
+  guides = [];
+  if (e.ctrlKey || e.metaKey || !state.grid.snap) return p;
+  if (d.handle.length === 2) return { x: gridSnap(p.x), y: gridSnap(p.y) };
+  let [lx, ly] = rot(p.x, p.y, f.cx, f.cy, -f.angle);
+  const [x1, y1, x2, y2] = d.box;
+  if (d.handle === 'e') lx = x1 + gridSnap(lx - x1);
+  else if (d.handle === 'w') lx = x2 - gridSnap(x2 - lx);
+  else if (d.handle === 's') ly = y1 + gridSnap(ly - y1);
+  else ly = y2 - gridSnap(y2 - ly);
+  const [x, y] = rot(lx, ly, f.cx, f.cy, f.angle);
+  return { x, y };
+}
+// the resize cursor for a handle, turned along with the shape it belongs to
+const HANDLE_DIR = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
+function resizeCursor(id) {
+  if (!(id in HANDLE_DIR)) return 'grab';
+  const deg = HANDLE_DIR[id] + (selFrame(selectedEls()).angle * 180) / Math.PI;
+  return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][((Math.round(deg / 45) % 4) + 4) % 4];
+}
 function applyResize(d, p, shift) {
   const f = d.frame;
   // a rotated shape is resized in its own unrotated space, then put back around the fixed corner
@@ -2055,7 +2206,7 @@ function updateCursor(p) {
   else {
     const h = handleAt(p);
     if (h && (h.endpoint !== undefined || h.mid)) c = 'pointer';
-    else if (h) c = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' }[h.resize] || 'grab';
+    else if (h) c = resizeCursor(h.resize);
     else if (elementAt(p.x, p.y)) c = 'move';
   }
   canvas.style.cursor = c;
