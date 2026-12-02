@@ -76,6 +76,7 @@ const ICON = {
   arrow: svg('<path d="M4 12h16M14 6l6 6-6 6"/>'),
   line: svg('<path d="M4 12h16"/>'),
   draw: svg('<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>'),
+  pen: svg('<path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z"/><path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18"/><path d="m2.3 2.3 7.286 7.286"/><circle cx="11" cy="11" r="2"/>'),
   text: svg('<path d="M5 20l7-16 7 16M8 14h8"/>'),
   eraser: svg('<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21M22 21H7M5 11l9 9"/>'),
   hachure: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M5 13l8-8M6 19L19 6M11 20l9-9"/>'),
@@ -150,6 +151,7 @@ const TOOLS = [
   { id: 'arrow', title: 'Pijl', key: 'A', num: '5' },
   { id: 'line', title: 'Lijn', key: 'L', num: '6' },
   { id: 'draw', title: 'Potlood', key: 'P', num: '7' },
+  { id: 'pen', title: 'Pen (bezier-pad): klik voor een hoekpunt, sleep voor een bocht, Enter om af te sluiten', key: 'B' },
   { id: 'text', title: 'Tekst', key: 'T', num: '8' },
   { id: 'image', title: 'Afbeelding invoegen', key: 'I', num: '9' },
   { id: 'eraser', title: 'Gum', key: 'E', num: '0' },
@@ -192,6 +194,9 @@ let spaceDown = false;
 let clipboard = [];
 let pasteCount = 0;
 let erasing = new Set();
+let pen = null;            // the bezier path being drawn with the pen: { el, hover }
+let pathSel = null;        // the selected anchor point of a path: { id, i }
+let penDoneAt = 0;         // when the pen last finished a path, so the double-click that ended it does nothing more
 const histories = new Map();
 const drawCache = new Map();
 
@@ -205,6 +210,9 @@ const canLabel = el => el.type === 'text' || isBoxy(el);
 const hasCone = el => el.type === 'symbol' && (el.kind === 'camera' || el.kind === 'light');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const noStroke = el => el.stroke === 'transparent' && SHAPES.includes(el.type);
+const isPath = el => el.type === 'path';
+// what can carry a fill: shapes, symbols and closed bezier paths
+const fillable = el => isBoxy(el) || (isPath(el) && !!el.closed);
 // colour of a label: its own, else that of the outline (or plain ink when the outline is switched off)
 const inkOf = el => el.textColor || (el.stroke === 'transparent' ? STROKES[0] : el.stroke);
 function cornerR(el) {
@@ -554,10 +562,8 @@ function isLost(el, style = el) {
   if (!el.opacity) return true;
   const inks = [];
   if (!noStroke(style)) inks.push(style.stroke);
-  if (isBoxy(el)) {
-    if (style.bg !== 'transparent') inks.push(style.bg);
-    if (el.text) inks.push(inkOf(el));
-  }
+  if (fillable(el) && style.bg !== 'transparent') inks.push(style.bg);
+  if (isBoxy(el) && el.text) inks.push(inkOf(el));
   const bg = canvasBg();
   return inks.every(c => fades(c, bg));
 }
@@ -580,7 +586,7 @@ function paintLost(list) {
     const { w, h } = el;
     ctx.beginPath();
     if (hasPoints(el)) {
-      const p = isCurved(el) ? curvePoly(el.points) : el.points;
+      const p = polyOf(el);
       if (p.length === 1) ctx.arc(p[0][0], p[0][1], 3 / z, 0, Math.PI * 2);
       else p.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
       ctx.stroke();
@@ -649,6 +655,8 @@ function newCanvasData(name) {
 }
 function setActive(c) {
   if (editing) finishEdit();
+  if (pen) finishPen(true);
+  pathSel = null;
   doc = c;
   state.activeId = c.id;
   state.selected.clear();
@@ -680,6 +688,11 @@ function stepHistory(from, to) {
   h.current = h[from].pop();
   doc.elements = JSON.parse(h.current);
   normalizeLayers(doc);
+  if (pen) {
+    // undo while drawing takes back the last point; the pen goes on with what is left of the path
+    const el = els().find(x => x.id === pen.el.id);
+    if (el && !el.closed) pen.el = el; else pen = null;
+  }
   const ids = new Set(liveEls().map(e => e.id));
   for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
   save(); renderPanel(); updateChrome(); render();
@@ -688,7 +701,7 @@ function stepHistory(from, to) {
 // ---------- geometry ----------
 const toWorld = (cx, cy) => ({ x: cx / view().zoom - view().scrollX, y: cy / view().zoom - view().scrollY });
 const toScreen = (x, y) => ({ x: (x + view().scrollX) * view().zoom, y: (y + view().scrollY) * view().zoom });
-const hasPoints = el => el.type === 'line' || el.type === 'arrow' || el.type === 'draw';
+const hasPoints = el => el.type === 'line' || el.type === 'arrow' || el.type === 'draw' || el.type === 'path';
 // A line or arrow with three points is curved: start, the point the curve passes through, end.
 const isCurved = el => LINEAR.includes(el.type) && el.points.length === 3;
 const curveCtrl = p => [2 * p[1][0] - (p[0][0] + p[2][0]) / 2, 2 * p[1][1] - (p[0][1] + p[2][1]) / 2];
@@ -700,13 +713,131 @@ function curvePoly(p, n = 20) {
   }
   return out;
 }
+// ---------- bezier paths ----------
+// A path is a row of anchor points [x, y, inX, inY, outX, outY, broken]. The two handles are stored relative
+// to their anchor (0,0 = no handle, so a sharp corner on that side), which lets a path be moved, scaled and
+// turned like any other row of points. `broken` = 1 when the handles no longer mirror each other.
+function pathSegs(el) {
+  const P = el.points, out = [];
+  for (let i = 1; i < P.length; i++) out.push([P[i - 1], P[i], i - 1]);
+  if (el.closed && P.length > 1) out.push([P[P.length - 1], P[0], P.length - 1]);
+  return out;
+}
+const segStraight = (a, b) => !a[4] && !a[5] && !b[2] && !b[3];
+const segCtrl = (a, b) => [[a[0], a[1]], [a[0] + (a[4] || 0), a[1] + (a[5] || 0)], [b[0] + (b[2] || 0), b[1] + (b[3] || 0)], [b[0], b[1]]];
+function segPoint(a, b, t) {
+  const [p0, p1, p2, p3] = segCtrl(a, b), u = 1 - t;
+  const k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t;
+  return [k0 * p0[0] + k1 * p1[0] + k2 * p2[0] + k3 * p3[0], k0 * p0[1] + k1 * p1[1] + k2 * p2[1] + k3 * p3[1]];
+}
+function pathPoly(el, n = 16) {
+  const out = [[el.points[0][0], el.points[0][1]]];
+  for (const [a, b] of pathSegs(el)) {
+    if (segStraight(a, b)) out.push([b[0], b[1]]);
+    else for (let i = 1; i <= n; i++) out.push(segPoint(a, b, i / n));
+  }
+  return out;
+}
+function pathD(el) {
+  const P = el.points;
+  let d = `M${P[0][0]} ${P[0][1]}`;
+  for (const [a, b] of pathSegs(el)) {
+    const c = segCtrl(a, b);
+    d += segStraight(a, b) ? ` L${b[0]} ${b[1]}` : ` C${c[1][0]} ${c[1][1]} ${c[2][0]} ${c[2][1]} ${b[0]} ${b[1]}`;
+  }
+  return el.closed ? d + ' Z' : d;
+}
+// the points of any line-like element as a plain polyline
+const polyOf = el => (isPath(el) ? pathPoly(el) : isCurved(el) ? curvePoly(el.points) : el.points);
+// apply a linear map (scale, turn) to a row of points; the handles of a path go along
+const tfPts = (pts, f) => pts.map(p => (p.length > 2 ? [...f(p[0], p[1]), ...f(p[2], p[3]), ...f(p[4], p[5]), ...p.slice(6)] : f(p[0], p[1])));
+function inPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a[1] > y) !== (b[1] > y) && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+// the segment of a path closest to a point (in the path's own coordinates), and where on it
+function nearestOnPath(el, x, y) {
+  let best = null;
+  for (const [a, b, i] of pathSegs(el)) {
+    for (let k = 1; k < 40; k++) {
+      const t = k / 40, q = segPoint(a, b, t), d = Math.hypot(q[0] - x, q[1] - y);
+      if (!best || d < best.d) best = { d, i, t };
+    }
+  }
+  return best;
+}
+// put an extra anchor on a segment without changing the shape of the curve
+function splitPath(el, i, t) {
+  const P = el.points, j = (i + 1) % P.length, a = P[i], b = P[j];
+  let mid;
+  if (segStraight(a, b)) mid = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0, 0, 0, 0];
+  else {
+    const [p0, p1, p2, p3] = segCtrl(a, b);
+    const lerp = (p, q) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    const p01 = lerp(p0, p1), p12 = lerp(p1, p2), p23 = lerp(p2, p3), p012 = lerp(p01, p12), p123 = lerp(p12, p23), m = lerp(p012, p123);
+    a[4] = p01[0] - a[0]; a[5] = p01[1] - a[1]; a[6] = 1;
+    b[2] = p23[0] - b[0]; b[3] = p23[1] - b[1]; b[6] = 1;
+    mid = [m[0], m[1], p012[0] - m[0], p012[1] - m[1], p123[0] - m[0], p123[1] - m[1]];
+  }
+  P.splice(i + 1, 0, mid);
+  return i + 1;
+}
+// double-click on an anchor: a corner becomes a smooth point and the other way round
+function toggleAnchor(el, i) {
+  const P = el.points, p = P[i], n = P.length;
+  if (p[2] || p[3] || p[4] || p[5]) { P[i] = [p[0], p[1], 0, 0, 0, 0]; return; }
+  const prev = el.closed ? P[(i + n - 1) % n] : P[i - 1] || p, next = el.closed ? P[(i + 1) % n] : P[i + 1] || p;
+  const dx = next[0] - prev[0], dy = next[1] - prev[1], len = Math.hypot(dx, dy);
+  if (!len) return;
+  const reach = side => (side === p ? 0 : Math.hypot(side[0] - p[0], side[1] - p[1]) / 3);
+  const r = Math.min(reach(prev) || Infinity, reach(next) || Infinity);
+  P[i] = [p[0], p[1], prev === p ? 0 : (-dx / len) * r, prev === p ? 0 : (-dy / len) * r, next === p ? 0 : (dx / len) * r, next === p ? 0 : (dy / len) * r];
+}
+// the anchor that is selected on this path, or -1
+const selAnchor = el => (pathSel && pathSel.id === el.id && pathSel.i < el.points.length ? pathSel.i : -1);
+// the single selected path, when its points can be edited
+function editPath() {
+  if (state.tool !== 'selection' || state.selected.size !== 1) return null;
+  const el = selectedEls()[0];
+  return el && isPath(el) ? el : null;
+}
+function deleteAnchor(el, i) {
+  el.points.splice(i, 1);
+  pathSel = null;
+  if (el.points.length < 2) { doc.elements = els().filter(x => x !== el); state.selected.clear(); }
+  else { if (el.points.length < 3) el.closed = false; normalizeLinear(el); }
+  commit(); renderPanel(); render();
+}
+function finishPen(keepTool) {
+  const p = pen;
+  if (!p) return;
+  pen = null; guides = [];
+  penDoneAt = performance.now();
+  const el = els().find(x => x.id === p.el.id);
+  if (el) {
+    if (el.points.length < 2) doc.elements = els().filter(x => x !== el);
+    else {
+      normalizeLinear(el);
+      state.selected = new Set([el.id]);
+      pathSel = null;
+    }
+  }
+  commit();
+  if (!keepTool && !state.locked) setTool('selection', true);
+  else { renderPanel(); render(); }
+}
+
 const HEADS = [['none', 'Geen'], ['arrow', 'Pijl'], ['triangle', 'Driehoek'], ['dot', 'Bol'], ['bar', 'Streep']];
 const headOf = (el, end) => el[end ? 'headEnd' : 'headStart'] || (end && el.type === 'arrow' ? 'arrow' : 'none');
 
 function bounds(el) {
   if (hasPoints(el)) {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-    for (const p of isCurved(el) ? curvePoly(el.points) : el.points) {
+    for (const p of polyOf(el)) {
       if (p[0] < x1) x1 = p[0]; if (p[0] > x2) x2 = p[0];
       if (p[1] < y1) y1 = p[1]; if (p[1] > y2) y2 = p[1];
     }
@@ -768,7 +899,8 @@ function hitRaw(el, x, y, thr, forceFilled) {
   if (el.type === 'text' || el.type === 'symbol' || el.type === 'image') return true;
   if (hasPoints(el)) {
     const t = thr + el.strokeWidth / 2;
-    const p = isCurved(el) ? curvePoly(el.points) : el.points;
+    const p = polyOf(el);
+    if (isPath(el) && el.closed && el.bg !== 'transparent' && inPoly(x - el.x, y - el.y, p)) return true;
     if (p.length === 1) return Math.hypot(x - el.x - p[0][0], y - el.y - p[0][1]) <= t;
     for (let i = 1; i < p.length; i++) {
       if (distSeg(x, y, el.x + p[i - 1][0], el.y + p[i - 1][1], el.x + p[i][0], el.y + p[i][1]) <= t) return true;
@@ -1126,7 +1258,7 @@ function roughOpts(el) {
   if (el.strokeStyle === 'dashed') o.strokeLineDash = [8, 8 + el.strokeWidth];
   if (el.strokeStyle === 'dotted') o.strokeLineDash = [1.5, 6 + el.strokeWidth];
   if (el.strokeStyle !== 'solid') o.disableMultiStroke = true;
-  if (isBoxy(el) && el.bg !== 'transparent') {
+  if (fillable(el) && el.bg !== 'transparent') {
     o.fill = tc(el.bg); o.fillStyle = el.fillStyle;
     o.fillWeight = el.strokeWidth / 2; o.hachureGap = el.strokeWidth * 4;
   }
@@ -1134,7 +1266,7 @@ function roughOpts(el) {
 }
 function drawables(el) {
   const sig = [el.type, el.w, el.h, el.stroke, el.bg, el.fillStyle, el.strokeWidth, el.strokeStyle,
-    el.roughness, el.edges, el.radius, el.seed, el.headStart, el.headEnd, el.points ? el.points.join(';') : ''].join('|');
+    el.roughness, el.edges, el.radius, el.seed, el.headStart, el.headEnd, el.closed, el.points ? el.points.join(';') : ''].join('|');
   const c = drawCache.get(el.id);
   if (c && c.sig === sig) return c.list;
   const o = roughOpts(el);
@@ -1151,18 +1283,28 @@ function drawables(el) {
     add(gen.path(d, o), d);
   } else if (el.type === 'ellipse') {
     add(gen.ellipse(w / 2, h / 2, w, h, o), exact && ellipsePath(w / 2, h / 2, w, h));
-  } else if (LINEAR.includes(el.type)) {
+  } else if (LINEAR.includes(el.type) || (isPath(el) && el.points.length > 1)) {
     const [a, b] = [el.points[0], el.points[el.points.length - 1]];
     let ca = b, cb = a;                                  // where each end "comes from": sets the direction of its head
-    if (isCurved(el)) {
+    let len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (isPath(el)) {
+      const d = pathD(el), P = el.points, n = P.length;
+      add(gen.path(d, o), d);
+      const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > 1;
+      const [, a1, a2] = segCtrl(a, P[1]), [, b1, b2] = segCtrl(P[n - 2], b);
+      ca = far(a1, a) ? a1 : far(a2, a) ? a2 : P[1];
+      cb = far(b2, b) ? b2 : far(b1, b) ? b1 : P[n - 2];
+      const poly = pathPoly(el);
+      len = 0;
+      for (let i = 1; i < poly.length; i++) len += Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]);
+    } else if (isCurved(el)) {
       const c = curveCtrl(el.points);
       const d = `M${a[0]} ${a[1]} Q${c[0]} ${c[1]} ${b[0]} ${b[1]}`;
       add(gen.path(d, o), d);
       if (Math.hypot(c[0] - a[0], c[1] - a[1]) > 1) ca = c;
       if (Math.hypot(c[0] - b[0], c[1] - b[1]) > 1) cb = c;
     } else add(gen.line(a[0], a[1], b[0], b[1], o), linePath([a, b]));
-    if (el.type === 'arrow') {
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (el.type === 'arrow' || (isPath(el) && !el.closed)) {
       const size = Math.min(14 + el.strokeWidth * 4, len / 2);
       const ho = Object.assign({}, o, { strokeLineDash: undefined, strokeWidth: el.strokeWidth });
       const full = Object.assign({}, ho, { fill: o.stroke, fillStyle: 'solid' });
@@ -1446,6 +1588,21 @@ function paint() {
     for (const g of guides) { ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); }
     ctx.stroke();
   }
+  if (pen) {
+    const el = pen.el, P = el.points, last = P[P.length - 1];
+    if (pen.hover && !drag && !el.closed) {
+      // what the next segment will look like
+      const h = [pen.hover.x - el.x, pen.hover.y - el.y];
+      ctx.save();
+      ctx.translate(el.x, el.y);
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1 / zoom; ctx.setLineDash([4 / zoom, 4 / zoom]);
+      ctx.beginPath(); ctx.moveTo(last[0], last[1]);
+      ctx.bezierCurveTo(last[0] + last[4], last[1] + last[5], h[0], h[1], h[0], h[1]);
+      ctx.stroke();
+      ctx.restore();
+    }
+    paintPathEdit(el, drag && drag.type === 'pen' ? drag.i : P.length - 1, penCloses(pen.hover) ? 0 : -1);
+  }
 
   // selection overlay
   const sel = selectedEls();
@@ -1457,6 +1614,8 @@ function paint() {
       for (const p of endpointHandles(sel[0])) drawHandle(p.x, p.y, true);
       const m = midHandle(sel[0]);
       drawHandle(m.x, m.y, true, isCurved(sel[0]));
+    } else if (pen && sel.length === 1 && sel[0].id === pen.el.id) {
+      // still being drawn: the pen shows its own points
     } else {
       const idx = boolIndex(els());
       for (const el of sel) {
@@ -1480,7 +1639,8 @@ function paint() {
           const [cx, cy] = center(el);
           ctx.translate(cx, cy); ctx.rotate(el.angle); ctx.translate(-cx, -cy);
         }
-        ctx.strokeRect(b[0] - pad, b[1] - pad, b[2] - b[0] + pad * 2, b[3] - b[1] + pad * 2);
+        const pd = sel.length === 1 && isPath(el) ? selFrame(sel).pad : pad;
+        ctx.strokeRect(b[0] - pd, b[1] - pd, b[2] - b[0] + pd * 2, b[3] - b[1] + pd * 2);
         ctx.restore();
       }
       if (sel.length > 1) {
@@ -1496,6 +1656,8 @@ function paint() {
           ctx.fillText(sel[0].fov + '°', hd.x + 10 * px, hd.y);
         }
       }
+      const ep = editPath();
+      if (ep) paintPathEdit(ep, selAnchor(ep), -1);
     }
   }
   if (drag && drag.type === 'box') {
@@ -1506,6 +1668,45 @@ function paint() {
     ctx.globalAlpha = 0.1; ctx.fillRect(x, y, w, h);
     ctx.globalAlpha = 1; ctx.strokeRect(x, y, w, h);
   }
+}
+// The points of a bezier path: its exact outline, a square on every anchor (filled = selected) and, for the
+// selected anchor, its two handles as a dot on a stalk. `ring` marks the anchor a click would close the path on.
+function paintPathEdit(el, selI, ring) {
+  const z = view().zoom, P = el.points;
+  ctx.save();
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
+  ctx.strokeStyle = ACCENT; ctx.lineWidth = 1 / z;
+  if (P.length > 1) {
+    ctx.save(); ctx.translate(el.x, el.y); ctx.globalAlpha = 0.7; ctx.stroke(pathOf(pathD(el))); ctx.restore();
+  }
+  for (const h of ctrlHandles(el, selI)) {
+    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5 / z;
+    ctx.beginPath(); ctx.moveTo(h.ax, h.ay); ctx.lineTo(h.x, h.y); ctx.stroke();
+  }
+  P.forEach((p, i) => {
+    if (i === ring) { ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5 / z; ctx.beginPath(); ctx.arc(el.x + p[0], el.y + p[1], 9 / z, 0, Math.PI * 2); ctx.stroke(); }
+    drawHandle(el.x + p[0], el.y + p[1], false, i === selI);
+  });
+  for (const h of ctrlHandles(el, selI)) {
+    ctx.fillStyle = ACCENT; ctx.strokeStyle = canvasBg(); ctx.lineWidth = 1.5 / z;
+    ctx.beginPath(); ctx.arc(h.x, h.y, 5 / z, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+// the handles of one anchor, in world coordinates
+function ctrlHandles(el, i) {
+  const p = el.points[i], out = [];
+  if (!p) return out;
+  const ax = el.x + p[0], ay = el.y + p[1];
+  if (p[2] || p[3]) out.push({ side: 'in', i, ax, ay, x: ax + p[2], y: ay + p[3] });
+  if (p[4] || p[5]) out.push({ side: 'out', i, ax, ay, x: ax + p[4], y: ay + p[5] });
+  return out;
+}
+// would a click here close the path that is being drawn?
+function penCloses(p) {
+  if (!pen || !p || pen.el.closed || pen.el.points.length < 2) return false;
+  const a = pen.el.points[0];
+  return Math.hypot(p.x - pen.el.x - a[0], p.y - pen.el.y - a[1]) * view().zoom <= 9;
 }
 function drawHandle(x, y, roundHandle, filled) {
   const s = 8 / view().zoom;
@@ -1549,7 +1750,8 @@ function selFrame(sel) {
   return {
     box, angle: single ? sel[0].angle || 0 : 0,
     cx: (box[0] + box[2]) / 2, cy: (box[1] + box[3]) / 2,
-    pad: (sel.length > 1 ? 8 : 4) / view().zoom,
+    // around a path the box stands well clear, so its handles never sit on top of an anchor point
+    pad: (sel.length > 1 ? 8 : isPath(sel[0]) ? 16 : 4) / view().zoom,
   };
 }
 
@@ -1692,6 +1894,14 @@ function handleAt(p) {
     if (Math.abs(p.x - m.x) <= t && Math.abs(p.y - m.y) <= t) return { mid: true };
     return null;
   }
+  const ep = editPath();
+  if (ep) {
+    const r = 8 / view().zoom;
+    for (const h of ctrlHandles(ep, selAnchor(ep))) if (Math.hypot(p.x - h.x, p.y - h.y) <= r) return { ctrl: h.side, i: h.i };
+    for (let i = ep.points.length - 1; i >= 0; i--) {
+      if (Math.abs(p.x - ep.x - ep.points[i][0]) <= t && Math.abs(p.y - ep.y - ep.points[i][1]) <= t) return { anchor: i };
+    }
+  }
   for (const h of resizeHandles(sel)) if (Math.abs(p.x - h.x) <= t && Math.abs(p.y - h.y) <= t) return { resize: h.id };
   return null;
 }
@@ -1708,7 +1918,7 @@ function makeEl(type, x, y) {
   if (s.radius != null) el.radius = s.radius;
   if (s.fontFamily) el.fontFamily = s.fontFamily;
   if (s.fontWeight && s.fontWeight !== 400) el.fontWeight = s.fontWeight;
-  if (hasPoints({ type })) el.points = [[0, 0]];
+  if (hasPoints({ type })) el.points = [type === 'path' ? [0, 0, 0, 0, 0, 0] : [0, 0]];
   if (type === 'arrow') { el.headStart = s.headStart || 'none'; el.headEnd = s.headEnd || 'arrow'; }
   return el;
 }
@@ -1841,6 +2051,15 @@ canvas.addEventListener('pointerdown', e => {
       return;
     }
     if (h && h.mid) { drag = { type: 'mid', el: selectedEls()[0] }; return; }
+    if (h && h.anchor !== undefined) {
+      const el = selectedEls()[0];
+      pathSel = { id: el.id, i: h.anchor };
+      drag = { type: 'anchor', el, i: h.anchor, start: p, targets: snapTargets(state.selected) };
+      render();
+      return;
+    }
+    if (h && h.ctrl) { drag = { type: 'ctrl', el: selectedEls()[0], i: h.i, side: h.ctrl }; return; }
+    pathSel = null;
     if (h) {
       const sel = selectedEls();
       const frame = selFrame(sel);
@@ -1907,6 +2126,27 @@ canvas.addEventListener('pointerdown', e => {
     startEdit(el, true);
     return;
   }
+  if (tool === 'pen') {
+    if (pen && penCloses(p)) {
+      // back on the first point: the path becomes a closed shape
+      pen.el.closed = true;
+      drag = { type: 'pen', el: pen.el, i: 0, closing: true };
+      render();
+      return;
+    }
+    if (!pen && !canDraw()) return;
+    const sp = snapPoint(p, e, snapTargets(new Set(pen ? [pen.el.id] : [])));
+    if (pen) pen.el.points.push([sp.x - pen.el.x, sp.y - pen.el.y, 0, 0, 0, 0]);
+    else {
+      state.selected.clear();
+      const el = makeEl('path', sp.x, sp.y);
+      doc.elements.push(el);
+      pen = { el, hover: null };
+    }
+    drag = { type: 'pen', el: pen.el, i: pen.el.points.length - 1 };
+    renderPanel(); render();
+    return;
+  }
   if (!canDraw()) return;
   state.selected.clear();
   const targets = tool === 'draw' ? [] : snapTargets(new Set());
@@ -1922,11 +2162,42 @@ canvas.addEventListener('pointerleave', () => { lastPointer = null; });
 canvas.addEventListener('pointermove', e => {
   const p = pointerPos(e);
   lastPointer = { x: e.clientX, y: e.clientY };
-  if (!drag) { updateCursor(p); return; }
+  if (!drag) {
+    updateCursor(p);
+    if (pen) { pen.hover = p; render(); }
+    return;
+  }
   const d = drag;
   if (d.type === 'pan') {
     view().scrollX = d.ox + (e.clientX - d.sx) / view().zoom;
     view().scrollY = d.oy + (e.clientY - d.sy) / view().zoom;
+  } else if (d.type === 'pen') {
+    // dragging away from a new point pulls out its handles: the point becomes a smooth one
+    const pt = d.el.points[d.i];
+    let vx = p.x - d.el.x - pt[0], vy = p.y - d.el.y - pt[1];
+    if (e.shiftKey) [vx, vy] = snapAngle(vx, vy);
+    if (Math.hypot(vx, vy) * view().zoom < 4) vx = vy = 0;
+    if (d.closing) {
+      // closing: only the handle of the incoming curve follows, the first curve stays as it was drawn
+      if (vx || vy) { pt[2] = -vx; pt[3] = -vy; pt[6] = 1; }
+    } else { pt[2] = -vx; pt[3] = -vy; pt[4] = vx; pt[5] = vy; }
+    pen.hover = p;
+  } else if (d.type === 'anchor') {
+    if (Math.hypot(p.x - d.start.x, p.y - d.start.y) * view().zoom > 2) d.moved = true;
+    if (d.moved) {
+      const sp = snapPoint(p, e, d.targets), pt = d.el.points[d.i];
+      pt[0] = sp.x - d.el.x; pt[1] = sp.y - d.el.y;
+    }
+  } else if (d.type === 'ctrl') {
+    const pt = d.el.points[d.i], k = d.side === 'in' ? 2 : 4, o = d.side === 'in' ? 4 : 2;
+    let vx = p.x - d.el.x - pt[0], vy = p.y - d.el.y - pt[1];
+    if (e.shiftKey) [vx, vy] = snapAngle(vx, vy);
+    // pulled back onto the anchor: the handle is gone and that side becomes a corner
+    if (Math.hypot(vx, vy) * view().zoom < 4) vx = vy = 0;
+    if (e.altKey) pt[6] = 1;                        // Alt breaks the pair: this handle moves on its own
+    pt[k] = vx; pt[k + 1] = vy;
+    if (!pt[6]) { pt[o] = -vx; pt[o + 1] = -vy; }
+    d.moved = true;
   } else if (d.type === 'move') {
     let dx = p.x - d.start.x, dy = p.y - d.start.y;
     if (Math.hypot(dx, dy) * view().zoom > 2) d.moved = true;
@@ -2033,7 +2304,7 @@ canvas.addEventListener('pointermove', e => {
       if (hasPoints(o)) {
         // lines and pencil strokes have no angle of their own: rotate their points
         [el.x, el.y] = rot(o.x, o.y, d.cx, d.cy, delta);
-        el.points = o.points.map(pt => rot(pt[0], pt[1], 0, 0, delta));
+        el.points = tfPts(o.points, (x, y) => rot(x, y, 0, 0, delta));
       } else {
         const b = bounds(o);
         const [ncx, ncy] = rot((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, d.cx, d.cy, delta);
@@ -2074,8 +2345,10 @@ function endPointer(e) {
       state.selected = new Set([el.id]);
       if (!state.locked) setTool('selection', true);
     }
-  } else if (d.type === 'endpoint') {
+  } else if (d.type === 'endpoint' || d.type === 'anchor') {
     normalizeLinear(d.el);
+  } else if (d.type === 'pen') {
+    if (d.closing) { finishPen(); return; }
   } else if (d.type === 'draw') {
     finishStroke(d);
   } else if (d.type === 'erase') {
@@ -2114,7 +2387,7 @@ function normalizeLinear(el) {
   const [ox, oy] = el.points[0];
   if (!ox && !oy) return;
   el.x += ox; el.y += oy;
-  el.points = el.points.map(p => [p[0] - ox, p[1] - oy]);
+  el.points = el.points.map(p => [p[0] - ox, p[1] - oy, ...p.slice(2)]);
 }
 function eraseAt(p) {
   const thr = 8 / view().zoom;
@@ -2176,7 +2449,7 @@ function applyResize(d, p, shift) {
     if (!el) continue;
     if (hasPoints(o)) {
       el.x = ax + (o.x - ax) * sx; el.y = ay + (o.y - ay) * sy;
-      el.points = o.points.map(pt => [pt[0] * sx, pt[1] * sy]);
+      el.points = tfPts(o.points, (x, y) => [x * sx, y * sy]);
     } else if (o.type === 'text') {
       el.fontSize = Math.max(4, o.fontSize * Math.abs(sy));
       fitText(el);
@@ -2205,7 +2478,7 @@ function updateCursor(p) {
   else if (t !== 'selection') c = 'crosshair';
   else {
     const h = handleAt(p);
-    if (h && (h.endpoint !== undefined || h.mid)) c = 'pointer';
+    if (h && (h.endpoint !== undefined || h.mid || h.anchor !== undefined || h.ctrl)) c = 'pointer';
     else if (h) c = resizeCursor(h.resize);
     else if (elementAt(p.x, p.y)) c = 'move';
   }
@@ -2213,8 +2486,32 @@ function updateCursor(p) {
 }
 
 canvas.addEventListener('dblclick', e => {
-  if (state.tool !== 'selection') return;
+  if (pen) {
+    // the second click of the double-click put a point on top of the one before it: drop it and stop
+    const P = pen.el.points, n = P.length;
+    if (n > 1 && Math.hypot(P[n - 1][0] - P[n - 2][0], P[n - 1][1] - P[n - 2][1]) * view().zoom < 4) P.pop();
+    finishPen();
+    return;
+  }
+  if (state.tool !== 'selection' || performance.now() - penDoneAt < 500) return;
   const p = pointerPos(e);
+  const ep = editPath();
+  if (ep) {
+    // on an anchor: corner <-> smooth; on the line itself: an extra anchor
+    const h = handleAt(p);
+    if (h && h.anchor !== undefined) {
+      toggleAnchor(ep, h.anchor);
+      pathSel = { id: ep.id, i: h.anchor };
+      commit(); render();
+      return;
+    }
+    const near = nearestOnPath(ep, p.x - ep.x, p.y - ep.y);
+    if (near && near.d * view().zoom <= 8) {
+      pathSel = { id: ep.id, i: splitPath(ep, near.i, near.t) };
+      commit(); render();
+      return;
+    }
+  }
   const target = elementAt(p.x, p.y);
   // double-click goes into a combination: select the single shape under the pointer. A cut-away shape
   // has no visible surface, so it also counts when its combination is the current selection.
@@ -2280,6 +2577,8 @@ function zoomTo(z, cx = innerWidth / 2, cy = innerHeight / 2) {
 function setTool(t, keepSelection) {
   if (t === 'image') { $('imgInput').click(); return; }
   if (editing) finishEdit();
+  if (pen) finishPen(true);
+  if (t !== 'selection') pathSel = null;
   state.tool = t;
   if (!keepSelection && t !== 'selection' && t !== 'hand') state.selected.clear();
   renderToolbar(); renderPanel(); render();
@@ -2345,7 +2644,7 @@ function scaleUnit(u, f, nx, ny) {
   for (const el of u.list) {
     if (hasPoints(el)) {
       el.x = nx + (el.x - bx) * f; el.y = ny + (el.y - by) * f;
-      el.points = el.points.map(p => [p[0] * f, p[1] * f]);
+      el.points = tfPts(el.points, (x, y) => [x * f, y * f]);
       continue;
     }
     const [cx, cy] = center(el);
@@ -2442,7 +2741,7 @@ function setProp(key, val, final = true) {
     if (key === 'textColor' && !isBoxy(el)) continue;
     if (key === 'stroke' && val === 'transparent' && !SHAPES.includes(el.type)) continue;
     if (coneKey && !hasCone(el)) continue;
-    if ((key === 'headStart' || key === 'headEnd') && el.type !== 'arrow') continue;
+    if ((key === 'headStart' || key === 'headEnd') && el.type !== 'arrow' && !isPath(el)) continue;
     el[key] = val;
     if (['fontSize', 'fontFamily', 'fontWeight'].includes(key) && el.type === 'text') fitText(el);
   }
@@ -2485,7 +2784,7 @@ function renderPanel() {
     if (k === 'textColor') return inkOf(labelEl);
     if (k === 'fov' || k === 'range') return coneEl[k];
     if (k === 'headStart' || k === 'headEnd') {
-      const a = sel.find(e => e.type === 'arrow');
+      const a = sel.find(e => e.type === 'arrow') || sel.find(isPath);
       return a ? headOf(a, k === 'headEnd') : state.style[k] || (k === 'headEnd' ? 'arrow' : 'none');
     }
     const v = sel.length ? sel[0][k] : state.style[k];
@@ -2493,7 +2792,8 @@ function renderPanel() {
     if (k === 'fontWeight') return v || 400;
     return v;
   };
-  const hasShape = any([...SHAPES, 'symbol']), hasLinear = any(LINEAR), hasDraw = types.has('draw');
+  const hasShape = any([...SHAPES, 'symbol']), hasLinear = any([...LINEAR, 'path', 'pen']), hasDraw = types.has('draw');
+  const closedPath = sel.some(e => isPath(e) && e.closed), openPath = sel.some(e => isPath(e) && !e.closed);
   const hasText = types.has('text') || sel.some(e => isBoxy(e) && e.text) || (editing && true);
   registry = [];
   const reg = o => registry.push(o) - 1;
@@ -2516,7 +2816,7 @@ function renderPanel() {
 
   const onlyImages = sel.length > 0 && sel.every(e => e.type === 'image');
   let html = onlyImages ? '' : swatches('Lijn', 'stroke', false, any(SHAPES));
-  if (hasShape) {
+  if (hasShape || closedPath) {
     html += swatches('Achtergrond', 'bg', true);
     if (cur('bg') !== 'transparent') html += row('Invulling', opts('fillStyle', [
       { v: 'hachure', icon: ICON.hachure, t: 'Arcering' }, { v: 'cross-hatch', icon: ICON.cross, t: 'Kruisarcering' }, { v: 'solid', icon: ICON.solid, t: 'Effen' }]));
@@ -2534,7 +2834,7 @@ function renderPanel() {
     html += row('Slordigheid', opts('roughness', [
       { v: 0, icon: ICON.r0, t: 'Architect' }, { v: 1, icon: ICON.r1, t: 'Kunstenaar' }, { v: 2, icon: ICON.r2, t: 'Cartoonist' }]));
   }
-  if (types.has('arrow')) {
+  if (types.has('arrow') || openPath) {
     const heads = start => HEADS.map(([v, t]) => ({ v, t, icon: headIcon(v, start) }));
     html += row('Pijlpunt begin', opts('headStart', heads(true)));
     html += row('Pijlpunt einde', opts('headEnd', heads(false)));
@@ -3281,7 +3581,7 @@ function bridgeExec(tool, a) {
         for (const k of Object.keys(p)) if (s[k] !== undefined) p[k] = num(s[k], k);
         if (Object.keys(p).some(k => s[k] !== undefined)) { el.x = p.x1; el.y = p.y1; el.points = [[0, 0], [p.x2 - p.x1, p.y2 - p.y1]]; }
         bridgeStyle(el, s);
-      } else if (el.type === 'draw') {
+      } else if (el.type === 'draw' || isPath(el)) {
         bridgeStyle(el, s);
         if (s.x !== undefined) el.x += num(s.x, 'x') - bounds(el)[0];
         if (s.y !== undefined) el.y += num(s.y, 'y') - bounds(el)[1];
@@ -3421,7 +3721,17 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (e.key === ' ') { if (!spaceDown) { spaceDown = true; canvas.style.cursor = 'grab'; } e.preventDefault(); return; }
-  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
+  if (e.key === 'Enter' && pen) { e.preventDefault(); finishPen(); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault();
+    const ep = editPath();
+    if (pen) {
+      // while drawing: take back the last point
+      if (pen.el.points.length > 1) { pen.el.points.pop(); commit(); render(); } else finishPen(true);
+    } else if (ep && selAnchor(ep) >= 0) deleteAnchor(ep, selAnchor(ep));
+    else deleteSelected();
+    return;
+  }
   if (e.key === 'Escape') { closeCtx(); $('sidebar').hidden = true; state.selected.clear(); setTool('selection'); return; }
   if (e.key === 'Enter' && state.selected.size === 1) {
     const el = selectedEls()[0];
