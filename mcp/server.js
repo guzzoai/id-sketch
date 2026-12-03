@@ -147,7 +147,11 @@ const STYLE = {
   radius: { type: 'number', description: 'Corner radius in px when edges is "round" (omit to let it follow the size).' },
   opacity: { type: 'number', description: '0-100' },
   fontSize: { type: 'number', description: 'Label / text size in px (default 20).' },
-  fontFamily: { type: 'string', enum: ['', 'geist', 'inter', 'grotesk', 'shoulders', 'mono', 'fraunces', 'playfair', 'caveat'], description: 'Font of the label / text. "" = default system sans. Clean: geist, inter, grotesk (Space Grotesk), shoulders (Big Shoulders, condensed), mono. Stylish: fraunces and playfair (serifs), caveat (handwriting).' },
+  fontFamily: { type: 'string', enum: ['', 'geist', 'inter', 'dmsans', 'manrope', 'jakarta', 'outfit', 'grotesk', 'fraunces', 'playfair', 'lora', 'sourceserif', 'garamond', 'instrument', 'shoulders', 'bebas', 'anton', 'syne', 'unbounded', 'mono', 'jetbrains', 'caveat', 'kalam', 'patrick', 'marker', 'architects'], description: 'Font of the label / text. "" = default system sans. Sans: geist, inter, dmsans, manrope, jakarta, outfit, grotesk. Serif: fraunces, playfair, lora, sourceserif, garamond, instrument. Display: shoulders (condensed), bebas, anton, syne, unbounded. Mono: mono, jetbrains. Handwriting: caveat, kalam, patrick, marker, architects. Static fonts (instrument, bebas, anton, patrick, marker, architects) have one weight.' },
+  fontStyle: { type: 'string', enum: ['', 'italic'], description: 'italic for cursive text.' },
+  align: { type: 'string', enum: ['left', 'center', 'right'], description: 'Alignment of the lines (text defaults to left, labels to center).' },
+  lineHeight: { type: 'number', description: 'Line height as a multiple of the font size (default 1.25).' },
+  letterSpacing: { type: 'number', description: 'Letter spacing as a fraction of the font size, e.g. 0.05 (default 0).' },
   fontWeight: { type: 'number', description: 'Weight of the label / text, 100 (hairline) to 900 (black), default 400.' },
   textColor: { type: 'string', description: 'Colour of the label inside a shape (defaults to the outline colour).' },
 };
@@ -156,7 +160,7 @@ const GEOMETRY = {
   y: { type: 'number', description: 'Top edge (px).' },
   cx: { type: 'number', description: 'Centre x; alternative to x. Handy for cameras, persons and furniture.' },
   cy: { type: 'number', description: 'Centre y; alternative to y.' },
-  w: { type: 'number' }, h: { type: 'number' },
+  w: { type: 'number', description: 'Width. For type "text": makes it a paragraph that wraps at this width.' }, h: { type: 'number' },
   x1: { type: 'number', description: 'Start point, for line / arrow / wall.' }, y1: { type: 'number' },
   x2: { type: 'number', description: 'End point (the arrow head is here).' }, y2: { type: 'number' },
   thickness: { type: 'number', description: 'Wall thickness when a wall is given by x1,y1,x2,y2 (default 8).' },
@@ -239,7 +243,7 @@ const INSTRUCTIONS = [
   'Workflow: get_canvas to see what exists; set_canvas with a new name when starting a new drawing; add_elements in a few large calls; export_png to check the result and fix overlaps.',
   'Coordinates are px, y grows downwards. Floor plans: choose a scale (e.g. 1 m = 20 px), draw rooms as rectangles with a label or walls as "wall" elements, add doors/windows on the walls, then furniture, persons and cameras. Add a small text label with the scale.',
   'Cameras: place with cx/cy and aim with look_at (or angle). fov and range set the view cone. A camera gets the label "Cam N" automatically unless you give one.',
-  'Use roughness 0 for plans and schematics unless the user wants the sketchy look. Keep text labels short; text is not wrapped automatically.',
+  'Use roughness 0 for plans and schematics unless the user wants the sketchy look. Keep labels short. For longer text use a text element with a w: it becomes a paragraph that wraps at that width.',
 ].join(' ');
 
 async function runTool(name, args) {

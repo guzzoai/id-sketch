@@ -9,20 +9,46 @@ let INK = '255,255,255';    // rgb of the grid
 const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
 const LINE_H = 1.25;
 // Fonts for text on the drawing. '' is the system font drawings always had; the others live in vendor/fonts
-// (see style.css). All of them are variable fonts, so one file covers every weight in its range.
+// (see style.css). w = the weights the font has: a variable font covers the whole range, a static one only
+// the weights it ships, so the weight is held inside that range (no smeared fake bold).
+const FONT_GROUPS = [['sans', 'Schreefloos'], ['serif', 'Schreef'], ['display', 'Display'], ['mono', 'Monospace'], ['hand', 'Handschrift']];
 const FONTS = [
-  { id: '', name: 'Standaard', css: FONT },
-  { id: 'geist', name: 'Geist', css: '"Geist", sans-serif' },
-  { id: 'inter', name: 'Inter', css: '"Inter", sans-serif' },
-  { id: 'grotesk', name: 'Space Grotesk', css: '"Space Grotesk", sans-serif' },
-  { id: 'shoulders', name: 'Big Shoulders', css: '"Big Shoulders Display", sans-serif' },
-  { id: 'mono', name: 'Geist Mono', css: '"Geist Mono", monospace' },
-  { id: 'fraunces', name: 'Fraunces', css: '"Fraunces", serif' },
-  { id: 'playfair', name: 'Playfair Display', css: '"Playfair Display", serif' },
-  { id: 'caveat', name: 'Caveat', css: '"Caveat", cursive' },
+  { id: '', name: 'Standaard', css: FONT, group: 'sans', w: [100, 900] },
+  { id: 'geist', name: 'Geist', css: '"Geist", sans-serif', group: 'sans', w: [100, 900] },
+  { id: 'inter', name: 'Inter', css: '"Inter", sans-serif', group: 'sans', w: [100, 900] },
+  { id: 'dmsans', name: 'DM Sans', css: '"DM Sans", sans-serif', group: 'sans', w: [100, 900] },
+  { id: 'manrope', name: 'Manrope', css: '"Manrope", sans-serif', group: 'sans', w: [200, 800] },
+  { id: 'jakarta', name: 'Plus Jakarta Sans', css: '"Plus Jakarta Sans", sans-serif', group: 'sans', w: [200, 800] },
+  { id: 'outfit', name: 'Outfit', css: '"Outfit", sans-serif', group: 'sans', w: [100, 900] },
+  { id: 'grotesk', name: 'Space Grotesk', css: '"Space Grotesk", sans-serif', group: 'sans', w: [300, 700] },
+  { id: 'fraunces', name: 'Fraunces', css: '"Fraunces", serif', group: 'serif', w: [100, 900] },
+  { id: 'playfair', name: 'Playfair Display', css: '"Playfair Display", serif', group: 'serif', w: [400, 900] },
+  { id: 'lora', name: 'Lora', css: '"Lora", serif', group: 'serif', w: [400, 700] },
+  { id: 'sourceserif', name: 'Source Serif', css: '"Source Serif 4", serif', group: 'serif', w: [200, 900] },
+  { id: 'garamond', name: 'EB Garamond', css: '"EB Garamond", serif', group: 'serif', w: [400, 800] },
+  { id: 'instrument', name: 'Instrument Serif', css: '"Instrument Serif", serif', group: 'serif', w: [400, 400] },
+  { id: 'shoulders', name: 'Big Shoulders', css: '"Big Shoulders Display", sans-serif', group: 'display', w: [100, 900] },
+  { id: 'bebas', name: 'Bebas Neue', css: '"Bebas Neue", sans-serif', group: 'display', w: [400, 400] },
+  { id: 'anton', name: 'Anton', css: '"Anton", sans-serif', group: 'display', w: [400, 400] },
+  { id: 'syne', name: 'Syne', css: '"Syne", sans-serif', group: 'display', w: [400, 800] },
+  { id: 'unbounded', name: 'Unbounded', css: '"Unbounded", sans-serif', group: 'display', w: [200, 900] },
+  { id: 'mono', name: 'Geist Mono', css: '"Geist Mono", monospace', group: 'mono', w: [100, 900] },
+  { id: 'jetbrains', name: 'JetBrains Mono', css: '"JetBrains Mono", monospace', group: 'mono', w: [100, 800] },
+  { id: 'caveat', name: 'Caveat', css: '"Caveat", cursive', group: 'hand', w: [400, 700] },
+  { id: 'kalam', name: 'Kalam', css: '"Kalam", cursive', group: 'hand', w: [400, 700] },
+  { id: 'patrick', name: 'Patrick Hand', css: '"Patrick Hand", cursive', group: 'hand', w: [400, 400] },
+  { id: 'marker', name: 'Permanent Marker', css: '"Permanent Marker", cursive', group: 'hand', w: [400, 400] },
+  { id: 'architects', name: 'Architects Daughter', css: '"Architects Daughter", cursive', group: 'hand', w: [400, 400] },
 ];
-const fontCss = el => (FONTS.find(f => f.id === (el && el.fontFamily)) || FONTS[0]).css;
-const fontOf = (el, size) => `${(el && el.fontWeight) || 400} ${size}px ${fontCss(el)}`;
+const fontDef = el => FONTS.find(f => f.id === ((el && el.fontFamily) || '')) || FONTS[0];
+const fontCss = el => fontDef(el).css;
+const fontWeightOf = el => { const f = fontDef(el); return Math.max(f.w[0], Math.min(f.w[1], (el && el.fontWeight) || 400)); };
+const fontOf = (el, size) => `${el && el.fontStyle === 'italic' ? 'italic ' : ''}${fontWeightOf(el)} ${size}px ${fontCss(el)}`;
+// typography of a text or label: line height as a multiple of the size, letter spacing as a part of the size
+const lineHOf = el => (el && el.lineHeight) || LINE_H;
+const trackOf = el => (el && el.letterSpacing) || 0;
+const alignOf = el => (el && el.align) || (el && el.type === 'text' ? 'left' : 'center');
+const isPara = el => el && el.type === 'text' && !!el.wrap;
 const STROKES = ['#d3d3d3', '#ff8383', '#3a994c', '#56a2e8', '#b76100'];
 const BGS = ['transparent', '#5b2c2c', '#043b0c', '#154163', '#362500'];
 const SHAPES = ['rectangle', 'diamond', 'ellipse'];
@@ -131,6 +157,11 @@ const ICON = {
   plus: svg('<path d="M5 12h14M12 5v14"/>'),
   prev: svg('<path d="M15 6l-6 6 6 6"/>'),
   next: svg('<path d="M9 6l6 6-6 6"/>'),
+  chevron: svg('<path d="M6 9l6 6 6-6"/>'),
+  italic: svg('<path d="M10 5h8M6 19h8M14 5l-4 14"/>'),
+  tLeft: svg('<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>'),
+  tCenter: svg('<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>'),
+  tRight: svg('<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>'),
   pencilSm: svg('<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>', 'style="width:14px;height:14px"'),
   trashSm: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 'style="width:14px;height:14px"'),
 };
@@ -184,7 +215,7 @@ const state = {
     strokeStyle: 'solid', roughness: 1, edges: 'round', opacity: 100, fontSize: 20,
     headStart: 'none', headEnd: 'arrow',
     radius: null,            // corner radius in px of rounded rectangles and diamonds; null = follow the size
-    fontFamily: '', fontWeight: 400,
+    fontFamily: '', fontWeight: 400, fontStyle: '', lineHeight: LINE_H, letterSpacing: 0, align: null,
     smooth: 40,              // pencil: 0 = follow the hand exactly, 100 = strongest smoothing
   },
 };
@@ -871,16 +902,62 @@ function groupBounds(list) {
   }
   return [x1, y1, x2, y2];
 }
+function setFont(c, el, fontSize) {
+  const spec = fontOf(el, fontSize);
+  c.font = spec;
+  if ('letterSpacing' in c) c.letterSpacing = trackOf(el) * fontSize + 'px';
+  needFont(spec, el);
+}
+// Break one paragraph into lines that fit maxW: at spaces, and inside a word only when the word alone is too wide
+// (the same way the textarea of the editor wraps, so what you type is what you get).
+function wrapPara(c, para, maxW) {
+  const out = [];
+  const words = para.split(/(?<= )/);   // keep the space at the end of each word
+  let line = '';
+  for (let word of words) {
+    if (c.measureText((line + word).trimEnd()).width <= maxW || !line && c.measureText(word.trimEnd()).width <= maxW) { line += word; continue; }
+    if (line) { out.push(line.trimEnd()); line = ''; }
+    while (c.measureText(word.trimEnd()).width > maxW && word.length > 1) {
+      let n = 1;
+      while (n < word.length && c.measureText(word.slice(0, n + 1)).width <= maxW) n++;
+      out.push(word.slice(0, n)); word = word.slice(n);
+    }
+    line = word;
+  }
+  out.push(line.trimEnd());
+  return out;
+}
+// lay out a text or label: its lines, the width of the block and its height
 function measure(text, fontSize, el) {
-  measureCtx.font = fontOf(el, fontSize);
-  const lines = String(text).split('\n');
+  setFont(measureCtx, el, fontSize);
+  const para = isPara(el);
+  const maxW = para ? Math.max(el.w, fontSize) : 0;
+  let lines = String(text).split('\n');
+  if (para) lines = lines.flatMap(l => wrapPara(measureCtx, l, maxW));
   let w = 0;
   for (const l of lines) w = Math.max(w, measureCtx.measureText(l).width);
-  return { w, h: lines.length * fontSize * LINE_H };
+  return { w: para ? maxW : w, h: lines.length * fontSize * lineHOf(el), lines };
 }
 function fitText(el) {
   const m = measure(el.text, el.fontSize, el);
   el.w = m.w; el.h = m.h;
+}
+// Font files load when a text first needs them; once one is in, every text box is measured again.
+const fontLoads = new Map();
+let refitQueued = false;
+function needFont(spec, el) {
+  if (!document.fonts || fontLoads.has(spec) || !(el && el.fontFamily)) return;
+  const p = document.fonts.load(spec).then(() => {
+    if (refitQueued) return;
+    refitQueued = true;
+    requestAnimationFrame(() => {
+      refitQueued = false;
+      for (const c of state.canvases) for (const x of c.elements) if (x.type === 'text' && x.fontFamily) fitText(x);
+      if (editing) layoutEditor();
+      drawCache.clear(); render();
+    });
+  }, () => {});
+  fontLoads.set(spec, p);
 }
 function distSeg(px, py, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay;
@@ -1485,14 +1562,18 @@ function labelCenter(el, m) {
   return [cx - Math.sin(a) * d, cy + Math.cos(a) * d];
 }
 
-function drawTextLines(c, text, el, color, x, y, align) {
+// draw laid-out lines (from measure) in a block whose top left corner is x, y
+function drawTextLines(c, m, el, color, x, y) {
   const fontSize = el.fontSize;
-  c.font = fontOf(el, fontSize);
+  setFont(c, el, fontSize);
   c.fillStyle = color;
   c.textBaseline = 'middle';
+  const align = alignOf(el);
   c.textAlign = align;
-  const lh = fontSize * LINE_H;
-  text.split('\n').forEach((line, i) => c.fillText(line, x, y + (i + 0.5) * lh));
+  const ax = align === 'center' ? x + m.w / 2 : align === 'right' ? x + m.w : x;
+  const lh = fontSize * lineHOf(el);
+  m.lines.forEach((line, i) => c.fillText(line, ax, y + (i + 0.5) * lh));
+  if ('letterSpacing' in c) c.letterSpacing = '0px';
 }
 function drawEl(c, r, el, labelOnly) {
   c.save();
@@ -1503,7 +1584,7 @@ function drawEl(c, r, el, labelOnly) {
     c.translate(cx, cy); c.rotate(el.angle); c.translate(-cx, -cy);
   }
   if (el.type === 'text') {
-    if (!isEditing) drawTextLines(c, el.text, el, tc(el.stroke), el.x, el.y, 'left');
+    if (!isEditing) drawTextLines(c, measure(el.text, el.fontSize, el), el, tc(el.stroke), el.x, el.y);
   } else if (el.type === 'draw') {
     const p = el.points;
     c.strokeStyle = c.fillStyle = tc(el.stroke);
@@ -1549,7 +1630,7 @@ function drawEl(c, r, el, labelOnly) {
       c.globalAlpha = alpha;
       const m = measure(el.text, el.fontSize, el);
       const [lx, ly] = labelCenter(el, m);
-      drawTextLines(c, el.text, el, tc(inkOf(el)), lx, ly - m.h / 2, 'center');
+      drawTextLines(c, m, el, tc(inkOf(el)), lx - m.w / 2, ly - m.h / 2);
     }
   } else {
     if (SHAPES.includes(el.type) && (el.w < 0.5 || el.h < 0.5)) { c.restore(); return; }
@@ -1557,7 +1638,7 @@ function drawEl(c, r, el, labelOnly) {
     if (!labelOnly) for (const d of drawables(el)) drawD(c, r, d);
     if (el.text && !isEditing) {
       const m = measure(el.text, el.fontSize, el);
-      drawTextLines(c, el.text, el, tc(inkOf(el)), el.w / 2, el.h / 2 - m.h / 2, 'center');
+      drawTextLines(c, m, el, tc(inkOf(el)), el.w / 2 - m.w / 2, el.h / 2 - m.h / 2);
     }
   }
   c.restore();
@@ -1665,6 +1746,16 @@ function paint() {
       if (ep) paintPathEdit(ep, selAnchor(ep), -1);
     }
   }
+  if (drag && drag.type === 'textbox') {
+    const b = drag;
+    const x = Math.min(b.start.x, b.cur.x), y = Math.min(b.start.y, b.cur.y);
+    const w = Math.abs(b.cur.x - b.start.x), h = Math.max(Math.abs(b.cur.y - b.start.y), state.style.fontSize * LINE_H);
+    if (w * view().zoom >= 8) {
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = px; ctx.setLineDash([4 * px, 4 * px]);
+      ctx.strokeRect(x, y, w, h);
+      ctx.setLineDash([]);
+    }
+  }
   if (drag && drag.type === 'box') {
     const b = drag;
     ctx.fillStyle = ctx.strokeStyle = ACCENT; ctx.lineWidth = px;
@@ -1735,7 +1826,10 @@ function resizeHandles(sel) {
     { id: 'nw', x: x1, y: y1 }, { id: 'ne', x: x2, y: y1 }, { id: 'se', x: x2, y: y2 }, { id: 'sw', x: x1, y: y2 },
     { id: 'rot', x: mx, y: y1 - 24 / view().zoom },
   ];
-  if (!sel.some(e => e.type === 'text')) {
+  if (sel.length === 1 && sel[0].type === 'text') {
+    // the sides of a text set its width: the text wraps within it (a paragraph)
+    list.push({ id: 'e', x: x2, y: my }, { id: 'w', x: x1, y: my });
+  } else if (!sel.some(e => e.type === 'text')) {
     const min = 28 / view().zoom;
     if (x2 - x1 > min) list.push({ id: 'n', x: mx, y: y1 }, { id: 's', x: mx, y: y2 });
     if (y2 - y1 > min) list.push({ id: 'e', x: x2, y: my }, { id: 'w', x: x1, y: my });
@@ -1923,6 +2017,10 @@ function makeEl(type, x, y) {
   if (s.radius != null) el.radius = s.radius;
   if (s.fontFamily) el.fontFamily = s.fontFamily;
   if (s.fontWeight && s.fontWeight !== 400) el.fontWeight = s.fontWeight;
+  if (s.fontStyle === 'italic') el.fontStyle = 'italic';
+  if (s.lineHeight && s.lineHeight !== LINE_H) el.lineHeight = s.lineHeight;
+  if (s.letterSpacing) el.letterSpacing = s.letterSpacing;
+  if (s.align && (type === 'text' ? s.align !== 'left' : s.align !== 'center')) el.align = s.align;
   if (hasPoints({ type })) el.points = [type === 'path' ? [0, 0, 0, 0, 0, 0] : [0, 0]];
   if (type === 'arrow') { el.headStart = s.headStart || 'none'; el.headEnd = s.headEnd || 'arrow'; }
   return el;
@@ -1986,21 +2084,28 @@ function layoutEditor() {
   const { el } = editing;
   const z = view().zoom;
   const m = measure(editor.value || ' ', el.fontSize, el);
-  const w = m.w + el.fontSize;
+  const para = isPara(el);
   let wx, wy;
-  if (el.type === 'text') { wx = el.x; wy = el.y; editor.style.textAlign = 'left'; }
+  if (el.type === 'text') { wx = el.x; wy = el.y; }
   else {
     const [lx, ly] = labelCenter(el, m);
-    wx = lx - w / 2; wy = ly - m.h / 2; editor.style.textAlign = 'center';
+    wx = lx - m.w / 2; wy = ly - m.h / 2;
   }
+  // a paragraph wraps at its own width; other text grows to the right, with room for the next letter
   const s = toScreen(wx, wy);
+  editor.classList.toggle('wrap', para);
+  editor.style.textAlign = alignOf(el);
   editor.style.left = s.x + 'px';
   editor.style.top = s.y + 'px';
-  editor.style.width = w * z + 'px';
+  editor.style.width = m.w * z + 'px';
+  editor.style.paddingRight = para ? '0px' : el.fontSize * z + 'px';
   editor.style.height = m.h * z + 'px';
   editor.style.fontSize = el.fontSize * z + 'px';
   editor.style.fontFamily = fontCss(el);
-  editor.style.fontWeight = el.fontWeight || 400;
+  editor.style.fontWeight = fontWeightOf(el);
+  editor.style.fontStyle = el.fontStyle === 'italic' ? 'italic' : 'normal';
+  editor.style.lineHeight = lineHOf(el);
+  editor.style.letterSpacing = trackOf(el) + 'em';
   editor.style.transformOrigin = el.type === 'text' ? `${m.w * z / 2}px ${m.h * z / 2}px` : 'center';
   editor.style.transform = el.angle && el.type !== 'symbol' ? `rotate(${el.angle}rad)` : 'none';
   const textColor = tc(el.type === 'text' ? el.stroke : inkOf(el));
@@ -2028,6 +2133,7 @@ editor.addEventListener('blur', finishEdit);
 editor.addEventListener('keydown', e => {
   e.stopPropagation();
   if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); finishEdit(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') { e.preventDefault(); toggleItalic(); }
 });
 
 // ---------- pointer interaction ----------
@@ -2077,7 +2183,8 @@ canvas.addEventListener('pointerdown', e => {
       }
       drag = {
         type: 'resize', handle: h.resize, box: frame.box, frame, orig, targets: snapTargets(state.selected),
-        uniform: sel.some(el => el.type === 'text' || el.type === 'image') || (sel.length > 1 && sel.some(el => el.angle)),
+        uniform: !(sel.length === 1 && sel[0].type === 'text' && (h.resize === 'e' || h.resize === 'w')) &&
+          (sel.some(el => el.type === 'text' || el.type === 'image') || (sel.length > 1 && sel.some(el => el.angle))),
       };
       return;
     }
@@ -2125,10 +2232,9 @@ canvas.addEventListener('pointerdown', e => {
     const target = elementAt(p.x, p.y);
     if (target && target.type === 'text') { startEdit(target, false); return; }
     if (!canDraw()) return;
-    const el = makeEl('text', p.x, p.y - state.style.fontSize * LINE_H / 2);
-    doc.elements.push(el);
     e.preventDefault();
-    startEdit(el, true);
+    // a click starts a line of text; dragging out a box starts a paragraph that wraps at that width
+    drag = { type: 'textbox', start: p, cur: p };
     return;
   }
   if (tool === 'pen') {
@@ -2210,6 +2316,8 @@ canvas.addEventListener('pointermove', e => {
       [dx, dy] = snapMove(d.box, dx, dy, e, d.targets);
       for (const o of d.orig) { o.el.x = o.x + dx; o.el.y = o.y + dy; }
     }
+  } else if (d.type === 'textbox') {
+    d.cur = p;
   } else if (d.type === 'box') {
     d.cur = p;
     const x1 = Math.min(d.start.x, p.x), y1 = Math.min(d.start.y, p.y), x2 = Math.max(d.start.x, p.x), y2 = Math.max(d.start.y, p.y);
@@ -2340,6 +2448,20 @@ function endPointer(e) {
   drag = null;
   guides = [];
   if (d.type === 'pan') { save(); updateCursor(pointerPos(e)); return; }
+  if (d.type === 'textbox') {
+    const w = Math.abs(d.cur.x - d.start.x);
+    const lh = state.style.fontSize * (state.style.lineHeight || LINE_H);
+    let el;
+    if (w * view().zoom < 8) el = makeEl('text', d.start.x, d.start.y - lh / 2);
+    else {
+      el = makeEl('text', Math.min(d.start.x, d.cur.x), Math.min(d.start.y, d.cur.y));
+      el.wrap = true; el.w = Math.max(w, state.style.fontSize); el.h = lh;
+    }
+    doc.elements.push(el);
+    render();
+    startEdit(el, true);
+    return;
+  }
   if (d.type === 'create') {
     const el = d.el;
     const b = bounds(el);
@@ -2455,8 +2577,14 @@ function applyResize(d, p, shift) {
     if (hasPoints(o)) {
       el.x = ax + (o.x - ax) * sx; el.y = ay + (o.y - ay) * sy;
       el.points = tfPts(o.points, (x, y) => [x * sx, y * sy]);
+    } else if (o.type === 'text' && (hId === 'e' || hId === 'w')) {
+      el.wrap = true;
+      el.w = Math.max(o.fontSize, o.w * Math.abs(sx));
+      fitText(el);
+      el.x = hId === 'w' ? x2 - el.w : x1; el.y = o.y;
     } else if (o.type === 'text') {
       el.fontSize = Math.max(4, o.fontSize * Math.abs(sy));
+      if (o.wrap) el.w = o.w * Math.abs(sy);
       fitText(el);
       el.x = ax + (o.x - ax) * sx; el.y = ay + (o.y - ay) * sy;
     } else {
@@ -2653,7 +2781,7 @@ function scaleUnit(u, f, nx, ny) {
       continue;
     }
     const [cx, cy] = center(el);
-    if (el.type === 'text') { el.fontSize = Math.max(4, el.fontSize * f); fitText(el); }
+    if (el.type === 'text') { el.fontSize = Math.max(4, el.fontSize * f); if (el.wrap) el.w *= f; fitText(el); }
     else { el.w *= f; el.h *= f; if (hasCone(el)) el.range *= f; }
     el.x = nx + (cx - bx) * f - el.w / 2; el.y = ny + (cy - by) * f - el.h / 2;
   }
@@ -2764,17 +2892,23 @@ function flipSelected(axis = 'h') {
   }
   commit(); render();
 }
+function toggleItalic() {
+  const t = editing ? editing.el : selectedEls().find(canLabel);
+  setProp('fontStyle', t && t.fontStyle === 'italic' ? '' : 'italic');
+}
+const TEXT_KEYS = ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wrap'];
 function setProp(key, val, final = true) {
   const coneKey = key === 'fov' || key === 'range';
   if (!coneKey) state.style[key] = val;
   const targets = editing ? [editing.el] : selectedEls();
   for (const el of targets) {
     if (key === 'textColor' && !isBoxy(el)) continue;
+    if (key === 'wrap' && el.type !== 'text') continue;
     if (key === 'stroke' && val === 'transparent' && !SHAPES.includes(el.type)) continue;
     if (coneKey && !hasCone(el)) continue;
     if ((key === 'headStart' || key === 'headEnd') && el.type !== 'arrow' && !isPath(el)) continue;
-    el[key] = val;
-    if (['fontSize', 'fontFamily', 'fontWeight'].includes(key) && el.type === 'text') fitText(el);
+    if (val === '' || val === false || val === null) delete el[key]; else el[key] = val;
+    if (TEXT_KEYS.includes(key) && el.type === 'text') fitText(el);
   }
   if (editing) layoutEditor();
   if (final) { if (targets.length && !editing) commit(); else save(); renderPanel(); }
@@ -2799,6 +2933,7 @@ $('toolbar').addEventListener('click', e => {
 
 // ---------- UI: properties panel ----------
 let registry = [];
+let fontOpen = false;        // the font list in the panel is open
 function renderPanel() {
   const panel = $('panel');
   renderLayers();
@@ -2821,6 +2956,14 @@ function renderPanel() {
     const v = sel.length ? sel[0][k] : state.style[k];
     if (k === 'fontFamily') return v || '';
     if (k === 'fontWeight') return v || 400;
+    if (k === 'fontStyle') return v || '';
+    if (k === 'lineHeight') return v || LINE_H;
+    if (k === 'letterSpacing') return v || 0;
+    if (k === 'wrap') return !!v;
+    if (k === 'align') {
+      const t = sel.find(e => e.type === 'text') || sel.find(canLabel);
+      return t ? alignOf(t) : v || (state.tool === 'text' ? 'left' : 'center');
+    }
     return v;
   };
   const hasShape = any([...SHAPES, 'symbol']), hasLinear = any([...LINEAR, 'path', 'pen']), hasDraw = types.has('draw');
@@ -2881,11 +3024,32 @@ function renderPanel() {
     }
   }
   if (hasText) {
-    html += `<h3>Lettertype <span class="val">${esc(FONTS.find(f => f.id === cur('fontFamily')).name)}</span></h3><div class="row fonts">` + FONTS.map(f =>
-      `<button data-i="${reg({ k: 'fontFamily', v: f.id })}" class="${cur('fontFamily') === f.id ? 'active' : ''}" style='font-family:${f.css}' title="${f.name}">Aa</button>`).join('') + `</div>`;
-    html += slider('Letterdikte', 'fontWeight', 100, 900, 100, cur('fontWeight'), 'fijn', 'heel vet');
-    html += row('Lettergrootte', opts('fontSize', [
-      { v: 16, label: 'S', t: 'Klein' }, { v: 20, label: 'M', t: 'Normaal' }, { v: 28, label: 'L', t: 'Groot' }, { v: 36, label: 'XL', t: 'Extra groot' }]));
+    // font: a button with the name in its own face; it opens a list of every font, by kind
+    const fd = fontDef({ fontFamily: cur('fontFamily') });
+    html += `<h3>Lettertype</h3><div class="fontpick"><button class="fontbtn" data-i="${reg({ act: () => { fontOpen = !fontOpen; renderPanel(); } })}" style='font-family:${fd.css}' title="Kies een lettertype"><span>${esc(fd.name)}</span>${ICON.chevron}</button>`;
+    if (fontOpen) html += `<div class="fontlist">` + FONT_GROUPS.map(([g, label]) => `<h4>${label}</h4>` + FONTS.filter(f => f.group === g).map(f =>
+      `<button data-i="${reg({ k: 'fontFamily', v: f.id })}" class="${f.id === fd.id ? 'active' : ''}" style='font-family:${f.css}' title="${esc(f.name)}">${esc(f.name)}</button>`).join('')).join('') + `</div>`;
+    html += `</div>`;
+    const italic = cur('fontStyle') === 'italic';
+    html += row('Stijl',
+      `<button data-i="${reg({ k: 'fontStyle', v: italic ? '' : 'italic' })}" class="${italic ? 'active' : ''}" title="Cursief (Ctrl I)">${ICON.italic}</button><div class="sep"></div>` +
+      opts('align', [{ v: 'left', icon: ICON.tLeft, t: 'Links uitlijnen' }, { v: 'center', icon: ICON.tCenter, t: 'Centreren' }, { v: 'right', icon: ICON.tRight, t: 'Rechts uitlijnen' }]));
+    const textEl = sel.find(e => e.type === 'text');
+    if (textEl) {
+      const para = cur('wrap');
+      html += `<h3>Breedte</h3><div class="row">` +
+        `<button class="txt ${para ? '' : 'active'}" data-i="${reg({ k: 'wrap', v: false })}" title="De tekst wordt zo breed als de langste regel">Automatisch</button>` +
+        `<button class="txt ${para ? 'active' : ''}" data-i="${reg({ k: 'wrap', v: true })}" title="Vaste breedte: de tekst loopt door op de volgende regel. Sleep aan de zijkant om de breedte te kiezen.">Alinea</button></div>`;
+    }
+    const fs = cur('fontSize');
+    html += `<h3>Lettergrootte <span class="val">${Math.round(fs)}</span></h3><div class="row">` + opts('fontSize', [
+      { v: 16, label: 'S', t: 'Klein' }, { v: 20, label: 'M', t: 'Normaal' }, { v: 28, label: 'L', t: 'Groot' }, { v: 36, label: 'XL', t: 'Extra groot' }, { v: 64, label: 'XXL', t: 'Titel' }]) +
+      `</div><input type="range" min="6" max="160" step="1" value="${Math.min(160, Math.round(fs))}" data-range="fontSize" title="Eigen lettergrootte">`;
+    if (fd.w[0] < fd.w[1]) html += slider('Letterdikte', 'fontWeight', fd.w[0], fd.w[1], 100, clamp(cur('fontWeight'), fd.w[0], fd.w[1]), 'fijn', 'vet');
+    else html += `<h3>Letterdikte <span class="val">${fd.w[0]}</span></h3><div class="scale"><span>${esc(fd.name)} heeft één dikte</span></div>`;
+    html += slider('Regelafstand', 'lineHeight', 0.8, 2.5, 0.05, cur('lineHeight'), 'dicht', 'ruim', (+cur('lineHeight')).toFixed(2));
+    html += slider('Letterafstand', 'letterSpacing', -10, 50, 1, Math.round(cur('letterSpacing') * 100), 'smal', 'breed', Math.round(cur('letterSpacing') * 100) + '%')
+      .replace('data-range="letterSpacing"', 'data-range="letterSpacing" data-scale="100"');
   }
   if (labelEl) html += swatches('Tekstkleur', 'textColor');
   if (coneEl && !editing) {
@@ -2930,7 +3094,15 @@ function renderPanel() {
       `<button data-i="${reg({ act: duplicateSelected })}" title="Dupliceren (Ctrl D)">${ICON.copy}</button>` +
       `<button data-i="${reg({ act: deleteSelected })}" title="Verwijderen (Delete)">${ICON.trash}</button>`);
   }
+  // keep the font list scrolled where it was while picking from it
+  const fl = panel.querySelector('.fontlist'), flTop = fl ? fl.scrollTop : 0, pTop = panel.scrollTop;
   panel.innerHTML = html;
+  const nfl = panel.querySelector('.fontlist');
+  if (nfl) {
+    if (fl) nfl.scrollTop = flTop;
+    else { const a = nfl.querySelector('.active'); if (a) nfl.scrollTop = a.offsetTop - nfl.clientHeight / 2 + a.offsetHeight / 2; }
+  }
+  panel.scrollTop = pTop;
 }
 // keep focus in the text editor while clicking panel buttons
 $('panel').addEventListener('pointerdown', e => { if (editing && !e.target.matches('input')) e.preventDefault(); });
@@ -2952,17 +3124,18 @@ $('panel').addEventListener('wheel', e => {
 $('panel').addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.range) {
-    setProp(t.dataset.range, +t.value, false);
+    setProp(t.dataset.range, +t.value / (+t.dataset.scale || 1), false);
     // keep the value in the heading in step while dragging
     let h = t.previousElementSibling;
     if (h && h.tagName !== 'H3') h = h.previousElementSibling;
     const val = h && h.querySelector('.val');
-    if (val) val.textContent = t.dataset.range === 'fov' ? t.value + '°' : t.dataset.range === 'smooth' && !+t.value ? 'uit' : t.value;
+    const k = t.dataset.range;
+    if (val) val.textContent = k === 'fov' ? t.value + '°' : k === 'smooth' && !+t.value ? 'uit' : k === 'letterSpacing' ? t.value + '%' : k === 'lineHeight' ? (+t.value).toFixed(2) : t.value;
   } else if (t.dataset.color) setProp(t.dataset.color, t.value, false);
 });
 $('panel').addEventListener('change', e => {
   const t = e.target;
-  if (t.dataset.range) setProp(t.dataset.range, +t.value);
+  if (t.dataset.range) setProp(t.dataset.range, +t.value / (+t.dataset.scale || 1));
   else if (t.dataset.color) setProp(t.dataset.color, t.value);
 });
 
@@ -3445,7 +3618,7 @@ canvas.addEventListener('drop', e => {
 // mcp/server.js runs next to Claude and opens a small bridge on this computer. When the link is switched
 // on, this tab listens there for drawing commands and sends the results back.
 const BRIDGE_URL = 'http://127.0.0.1:47821';
-const BRIDGE_STYLE = ['stroke', 'bg', 'fillStyle', 'strokeWidth', 'strokeStyle', 'roughness', 'edges', 'radius', 'opacity', 'fontSize', 'fontFamily', 'fontWeight', 'textColor'];
+const BRIDGE_STYLE = ['stroke', 'bg', 'fillStyle', 'strokeWidth', 'strokeStyle', 'roughness', 'edges', 'radius', 'opacity', 'fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'align', 'textColor'];
 let bridgeES = null, bridgeTimer = 0, bridgeUp = false;
 const num = (v, name) => { if (typeof v !== 'number' || !isFinite(v)) throw new Error(`${name} moet een getal zijn`); return v; };
 const deg = el => Math.round(((el.angle || 0) * 180) / Math.PI);
@@ -3501,6 +3674,8 @@ function bridgeMake(s, base) {
     el.text = String(s.label !== undefined ? s.label : s.text || '');
     if (!el.text.trim()) throw new Error('een tekst-element heeft een label nodig');
     bridgeStyle(el, s);
+    // a width makes it a paragraph that wraps at that width
+    if (s.w !== undefined) { el.wrap = true; el.w = Math.max(el.fontSize, num(s.w, 'w')); }
     fitText(el);
     bridgePlace(el, s); bridgeAim(el, s);
     return el;
@@ -3623,7 +3798,11 @@ function bridgeExec(tool, a) {
         bridgeStyle(el, s);
         const label = s.label !== undefined ? s.label : s.text;
         if (label !== undefined && canLabel(el)) el.text = String(label);
-        if (el.type === 'text') fitText(el);
+        if (el.type === 'text') {
+          if (s.w !== undefined) { el.wrap = true; el.w = Math.max(el.fontSize, num(s.w, 'w')); }
+          if (s.wrap === false) delete el.wrap;
+          fitText(el);
+        }
         else {
           if (s.w !== undefined) el.w = Math.max(1, num(s.w, 'w'));
           if (s.h !== undefined) el.h = Math.max(1, num(s.h, 'h'));
@@ -3737,6 +3916,7 @@ window.addEventListener('keydown', e => {
     else if (k === 'y') { e.preventDefault(); redo(); }
     else if (k === 'a') { e.preventDefault(); selectAll(); }
     else if (k === 'd') { e.preventDefault(); duplicateSelected(); }
+    else if (k === 'i' && !e.altKey && selectedEls().some(canLabel)) { e.preventDefault(); toggleItalic(); }
     else if (k === 'g') { e.preventDefault(); e.shiftKey ? ungroupSelected() : groupSelected(); }
     else if (k === "'") { e.preventDefault(); setGrid('show', !state.grid.show); }
     else if (e.shiftKey && e.key.startsWith('Arrow')) {
@@ -3802,14 +3982,6 @@ function resize() {
 window.addEventListener('resize', resize);
 renderToolbar();
 load();
-if (document.fonts) {
-  // text is measured with the real font; when a font file arrives later, fit the text boxes again
-  Promise.all(FONTS.filter(f => f.id).map(f => document.fonts.load(`400 20px ${f.css}`).catch(() => {}))).then(() => {
-    for (const c of state.canvases) for (const el of c.elements) if (el.type === 'text' && el.fontFamily) fitText(el);
-    if (editing) layoutEditor();
-    renderPanel(); render();
-  });
-}
 bootImages();
 renderBridge();
 bridgeConnect();
