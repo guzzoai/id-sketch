@@ -122,6 +122,7 @@ const ICON = {
   layers: svg('<path d="M12 3l9 5-9 5-9-5zM3 12.500l9 5 9-5M3 17l9 5 9-5"/>'),
   moveIn: svg('<path d="M4 12h11M11 7l5 5-5 5M20 4v16"/>'),
   flip: svg('<path d="M12 3v18" stroke-dasharray="2 3"/><path d="M8 7l-5 5 5 5zM16 7l5 5-5 5z"/>'),
+  flipV: svg('<path d="M3 12h18" stroke-dasharray="2 3"/><path d="M7 8l5-5 5 5zM7 16l5 5 5-5z"/>'),
   copy: svg('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
   trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
   undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
@@ -1525,7 +1526,11 @@ function drawEl(c, r, el, labelOnly) {
     const rec = images.get(el.imageId);
     if (rec) {
       c.imageSmoothingQuality = 'high';
-      c.drawImage(rec.img, el.x, el.y, el.w, el.h);
+      if (el.flip || el.flipV) {
+        c.translate(el.x + (el.flip ? el.w : 0), el.y + (el.flipV ? el.h : 0));
+        c.scale(el.flip ? -1 : 1, el.flipV ? -1 : 1);
+        c.drawImage(rec.img, 0, 0, el.w, el.h);
+      } else c.drawImage(rec.img, el.x, el.y, el.w, el.h);
     } else {
       // still loading, or the pixels are missing (e.g. opened in another browser)
       c.strokeStyle = `rgba(${gridInk()},0.4)`; c.lineWidth = 1; c.setLineDash([6, 5]);
@@ -2729,8 +2734,34 @@ function reorder(mode) {
   }
   commit(); render();
 }
-function flipSelected() {
-  for (const el of selectedEls()) if (el.type === 'symbol') el.flip = !el.flip;
+// Mirror the selection across the middle of its box: 'h' swaps left and right, 'v' top and bottom.
+// Lines and paths mirror their points. Shapes keep their geometry and get the mirrored place and turn;
+// symbols and images also mirror their drawing (a symbol flipped top to bottom turns round instead, so a
+// camera keeps its cone in front of it). Text moves along but stays readable.
+function flipSelected(axis = 'h') {
+  const sel = selectedEls();
+  if (!sel.length) return;
+  const g = groupBounds(sel), cx = (g[0] + g[2]) / 2, cy = (g[1] + g[3]) / 2, h = axis === 'h';
+  const norm = a => { a = Math.atan2(Math.sin(a), Math.cos(a)); return Math.abs(a) < 1e-9 ? 0 : a; };
+  for (const el of sel) {
+    if (hasPoints(el)) {
+      if (h) el.x = 2 * cx - el.x; else el.y = 2 * cy - el.y;
+      el.points = tfPts(el.points, (x, y) => (h ? [-x, y] : [x, -y]));
+      continue;
+    }
+    const [ex, ey] = center(el), w = el.w, hh = el.h;
+    const nx = h ? 2 * cx - ex : ex, ny = h ? ey : 2 * cy - ey;
+    el.x = nx - w / 2; el.y = ny - hh / 2;
+    const a = el.angle || 0;
+    if (el.type === 'symbol') {
+      el.flip = !el.flip;
+      el.angle = norm(h ? -a : Math.PI - a);
+    } else {
+      if (el.type === 'image') { if (h) el.flip = !el.flip; else el.flipV = !el.flipV; }
+      el.angle = norm(-a);
+    }
+    if (!el.angle) delete el.angle;
+  }
   commit(); render();
 }
 function setProp(key, val, final = true) {
@@ -2894,7 +2925,8 @@ function renderPanel() {
     html += row('Acties',
       (canGroup(sel) ? `<button data-i="${reg({ act: groupSelected })}" title="Groeperen (Ctrl G)">${ICON.group}</button>` : '') +
       (sel.some(e => e.groupId) ? `<button data-i="${reg({ act: ungroupSelected })}" title="${ungroupLabel(sel)} (Ctrl Shift G)">${ICON.ungroup}</button>` : '') +
-      (sel.some(e => e.type === 'symbol' && e.kind === 'door') ? `<button data-i="${reg({ act: flipSelected })}" title="Spiegelen (deur naar de andere kant)">${ICON.flip}</button>` : '') +
+      `<button data-i="${reg({ act: () => flipSelected('h') })}" title="Horizontaal spiegelen (Shift H)">${ICON.flip}</button>` +
+      `<button data-i="${reg({ act: () => flipSelected('v') })}" title="Verticaal spiegelen (Shift V)">${ICON.flipV}</button>` +
       `<button data-i="${reg({ act: duplicateSelected })}" title="Dupliceren (Ctrl D)">${ICON.copy}</button>` +
       `<button data-i="${reg({ act: deleteSelected })}" title="Verwijderen (Delete)">${ICON.trash}</button>`);
   }
@@ -2969,6 +3001,8 @@ canvas.addEventListener('contextmenu', e => {
   if (new Set(sel.map(x => x.groupId || x.id)).size > 1) add('Netjes inpakken', 'Ctrl P', () => arrangeSelected('pack'));
   if (sel.length) {
     add('Dupliceren', 'Ctrl D', duplicateSelected);
+    add('Horizontaal spiegelen', 'Shift H', () => flipSelected('h'));
+    add('Verticaal spiegelen', 'Shift V', () => flipSelected('v'));
     if (canGroup(sel) || sel.some(x => x.groupId)) items.push('sep');
     if (canGroup(sel)) add('Groeperen', 'Ctrl G', groupSelected);
     if (sel.some(x => x.groupId)) add(ungroupLabel(sel), 'Ctrl Shift G', ungroupSelected);
@@ -3748,6 +3782,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (e.altKey) { if (k === 's') { e.preventDefault(); toggleSnapObjects(); } return; }
+  if (e.shiftKey && (k === 'h' || k === 'v') && state.selected.size && !pen) { e.preventDefault(); flipSelected(k); return; }
   if (k === 'q') { state.locked = !state.locked; renderToolbar(); return; }
   const tool = TOOLS.find(t => t.key.toLowerCase() === k || t.num === k);
   if (tool) setTool(tool.id);
